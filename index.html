@@ -735,11 +735,12 @@
     .brand-title { font-size: 14px; }
     .brand-sub { display: none; }
     .tab-btn { font-size: 11.5px; padding: 6px 10px; }
-    .hud-actions { width: 100%; justify-content: space-between; padding: 4px 7px; }
-    .icon-btn { font-size: 11px; padding: 6px 9px; }
-    .coin-counter { font-size: 12.5px; padding: 4px 8px; }
-    .quest-card { top: calc(104px + env(safe-area-inset-top, 0px)); left: 10px; max-width: calc(100vw - 20px); }
-    .level-strip { top: calc(104px + env(safe-area-inset-top, 0px)); right: 10px; }
+    .hud-actions { width: 100%; justify-content: space-between; padding: 4px 6px; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+    .hud-actions::-webkit-scrollbar { display: none; }
+    .icon-btn { font-size: 10.5px; padding: 5px 7px; gap: 3px; }
+    .coin-counter { font-size: 11px; padding: 4px 7px; white-space: nowrap; }
+    .quest-card { top: calc(136px + env(safe-area-inset-top, 0px)); left: 10px; max-width: calc(100vw - 20px); }
+    .level-strip { top: calc(136px + env(safe-area-inset-top, 0px)); right: 10px; }
     .level-select { max-width: 162px; font-size: 11.5px; padding: 7px 10px; }
     .bottom-dock { gap: 6px; }
     .pad-btn { min-height: 48px; min-width: 48px; }
@@ -1150,13 +1151,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.04;
 
-// Game Scene + Studio Scene with Atmospheric Depth Fog
+// Game Scene + Studio Scene with Realistic Atmospheric Perspective Fog
 const gameScene = new THREE.Scene();
-gameScene.fog = new THREE.FogExp2('#d8f1ff', 0.0115);
+gameScene.fog = new THREE.FogExp2('#c6dceb', 0.0135);
 const studioScene = new THREE.Scene();
-studioScene.fog = new THREE.FogExp2('#e4f4ff', 0.014);
+studioScene.fog = new THREE.FogExp2('#d6e5f0', 0.014);
 
 const isMobileViewport = () => window.innerWidth <= 780;
 
@@ -1265,121 +1266,185 @@ function voronoi2D(u, v, cells, seed) {
   return Math.min(1, minD);
 }
 
-function makeNoiseTexPair(kind, size = 192) {
+function makePBRTextureSet(kind, size = 192, normalStrength = 2.6) {
   const cCol = document.createElement('canvas');
-  const cBmp = document.createElement('canvas');
-  cCol.width = cBmp.width = size;
-  cCol.height = cBmp.height = size;
+  const cNorm = document.createElement('canvas');
+  const cRough = document.createElement('canvas');
+  cCol.width = cNorm.width = cRough.width = size;
+  cCol.height = cNorm.height = cRough.height = size;
   const ctxC = cCol.getContext('2d');
-  const ctxB = cBmp.getContext('2d');
+  const ctxN = cNorm.getContext('2d');
+  const ctxR = cRough.getContext('2d');
   const imgC = ctxC.createImageData(size, size);
-  const imgB = ctxB.createImageData(size, size);
-  const dC = imgC.data, dB = imgB.data;
+  const imgN = ctxN.createImageData(size, size);
+  const imgR = ctxR.createImageData(size, size);
+  const dC = imgC.data, dN = imgN.data, dR = imgR.data;
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const idx = (y * size + x) * 4;
-      let r = 128, g = 128, b = 128, h = 0.5;
+      const pIdx = y * size + x;
+      const idx = pIdx * 4;
+      let r = 128, g = 128, b = 128, h = 0.5, rough = 0.78;
 
       if (kind === 'grass') {
-        const n1 = fbm2D(u, v, 8, 4, 11);
-        const blade = fbm2D(u * 2.5, v * 0.8, 16, 2, 23);
-        const clover = hash2(x, y, 7) > 0.992 ? 0.22 : 0;
-        h = n1 * 0.55 + blade * 0.45;
-        r = 26 + n1 * 48 + clover * 160;
-        g = 152 + h * 68 + clover * 55;
-        b = 62 + n1 * 34 + clover * 65;
+        const macro = fbm2D(u, v, 5, 4, 11);
+        const blade = fbm2D(u * 3.4, v * 0.9, 18, 3, 23);
+        const soilPeek = Math.max(0, 0.38 - macro) * 1.6;
+        const dryStraw = Math.max(0, blade - 0.64) * 1.5;
+        h = macro * 0.42 + blade * 0.58 - soilPeek * 0.25;
+        r = 54 + macro * 38 + dryStraw * 66 + soilPeek * 48;
+        g = 96 + h * 54 + dryStraw * 44 - soilPeek * 22;
+        b = 36 + macro * 20 + soilPeek * 12;
+        rough = 0.86 - dryStraw * 0.18 + soilPeek * 0.1;
       } else if (kind === 'dirt') {
         const strata = fbm2D(u, v * 2.2, 6, 4, 41);
-        const pebble = voronoi2D(u, v, 10, 53);
-        const rock = pebble < 0.22 ? 0.2 : 0;
-        h = strata * 0.65 + (1 - pebble) * 0.35;
-        r = 124 + strata * 52 + rock * 40;
-        g = 78 + strata * 34 + rock * 32;
-        b = 44 + strata * 22 + rock * 24;
+        const pebble = voronoi2D(u, v, 12, 53);
+        const fine = fbm2D(u, v, 24, 3, 59);
+        const root = Math.abs(fbm2D(u * 1.5, v * 3.5, 8, 3, 61) - 0.5) < 0.035 ? 0.22 : 0;
+        const rock = pebble < 0.21 ? 0.32 : 0;
+        h = strata * 0.48 + (1 - pebble) * 0.34 + fine * 0.18 - root * 0.15;
+        r = 78 + strata * 42 + rock * 56 + fine * 16 - root * 18;
+        g = 56 + strata * 30 + rock * 52 + fine * 12 - root * 14;
+        b = 38 + strata * 20 + rock * 46 + fine * 9 - root * 10;
+        rough = rock > 0 ? 0.62 : 0.95 - fine * 0.08;
       } else if (kind === 'wood') {
-        const warp = fbm2D(u, v, 5, 3, 67) * 0.14;
-        const ring = Math.sin((v * 14 + warp * 18) * Math.PI * 2) * 0.5 + 0.5;
-        const plankSeam = (Math.abs((v * 4) % 1 - 0.5) > 0.475) ? -0.35 : 0;
-        h = Math.max(0, Math.min(1, ring * 0.75 + 0.2 + plankSeam));
-        r = 162 + ring * 44 + plankSeam * 90;
-        g = 104 + ring * 34 + plankSeam * 70;
-        b = 54 + ring * 20 + plankSeam * 45;
+        const warp = fbm2D(u, v, 5, 3, 67) * 0.16;
+        const ring = Math.sin((v * 13 + warp * 16) * Math.PI * 2) * 0.5 + 0.5;
+        const grain = fbm2D(u * 0.5, v * 6.0, 16, 3, 71);
+        const plankSeam = (Math.abs((v * 4) % 1 - 0.5) > 0.468) ? -0.48 : 0;
+        const weather = fbm2D(u, v, 9, 3, 79);
+        h = Math.max(0, Math.min(1, ring * 0.48 + grain * 0.34 + 0.18 + plankSeam));
+        r = 112 + ring * 42 + grain * 20 - weather * 18 + plankSeam * 88;
+        g = 76 + ring * 30 + grain * 15 - weather * 14 + plankSeam * 66;
+        b = 46 + ring * 18 + grain * 10 - weather * 8 + plankSeam * 42;
+        rough = plankSeam < 0 ? 0.96 : (0.56 + (1 - ring) * 0.26 + weather * 0.1);
       } else if (kind === 'ice') {
-        const vor = voronoi2D(u, v, 7, 89);
-        const frost = fbm2D(u, v, 10, 3, 97);
-        const crack = Math.pow(vor, 1.8);
-        h = frost * 0.45 + crack * 0.55;
-        r = 112 + crack * 118 + frost * 22;
-        g = 204 + crack * 44 + frost * 10;
-        b = 248 + crack * 7;
+        const vor = voronoi2D(u, v, 9, 89);
+        const frost = fbm2D(u, v, 14, 3, 97);
+        const crack = Math.pow(vor, 1.9);
+        h = frost * 0.32 + crack * 0.68;
+        r = 148 + crack * 92 + frost * 18;
+        g = 198 + crack * 46 + frost * 12;
+        b = 228 + crack * 24;
+        rough = 0.06 + frost * 0.22;
       } else if (kind === 'chocolate') {
-        const swirl = fbm2D(u + fbm2D(u, v, 4, 2, 101) * 0.25, v, 6, 4, 109);
+        const swirl = fbm2D(u + fbm2D(u, v, 4, 2, 101) * 0.28, v, 6, 4, 109);
         h = swirl;
-        r = 82 + swirl * 46;
-        g = 46 + swirl * 28;
-        b = 28 + swirl * 18;
+        r = 66 + swirl * 42;
+        g = 38 + swirl * 24;
+        b = 24 + swirl * 16;
+        rough = 0.24 + (1 - swirl) * 0.30;
       } else if (kind === 'wall') {
-        const grain = fbm2D(u, v, 12, 4, 131);
+        const grain = fbm2D(u, v, 16, 4, 131);
         const row = Math.floor(v * 6);
         const bx = (u * 4 + (row % 2) * 0.5) % 1;
         const by = (v * 6) % 1;
-        const mortar = (bx < 0.06 || by < 0.09) ? -0.38 : 0;
-        h = Math.max(0, Math.min(1, 0.55 + grain * 0.35 + mortar));
-        r = 122 + grain * 36 + mortar * 55;
-        g = 102 + grain * 30 + mortar * 48;
-        b = 94 + grain * 26 + mortar * 42;
+        const mortar = (bx < 0.065 || by < 0.095) ? -0.48 : 0;
+        const moss = (mortar < 0 && grain > 0.48) ? 0.42 : 0;
+        h = Math.max(0, Math.min(1, 0.56 + grain * 0.34 + mortar));
+        r = 112 + grain * 36 + mortar * 52 - moss * 34;
+        g = 104 + grain * 32 + mortar * 48 + moss * 38;
+        b = 96 + grain * 26 + mortar * 42 - moss * 26;
+        rough = mortar < 0 ? 0.96 : (0.74 + (1 - grain) * 0.18);
       } else if (kind === 'fur') {
-        const strand = fbm2D(u * 4.0, v * 1.4, 16, 3, 157);
-        h = strand;
-        r = g = b = 220 + strand * 35;
+        const strand = fbm2D(u * 5.2, v * 1.4, 20, 3, 157);
+        const fine = fbm2D(u * 11.0, v * 2.5, 22, 2, 163);
+        h = strand * 0.62 + fine * 0.38;
+        r = g = b = 228 + h * 27;
+        rough = 0.58 + (1 - h) * 0.28;
       }
 
+      heights[pIdx] = h;
       dC[idx] = Math.max(0, Math.min(255, r));
       dC[idx + 1] = Math.max(0, Math.min(255, g));
       dC[idx + 2] = Math.max(0, Math.min(255, b));
       dC[idx + 3] = 255;
-      const bv = Math.max(0, Math.min(255, h * 255));
-      dB[idx] = dB[idx + 1] = dB[idx + 2] = bv;
-      dB[idx + 3] = 255;
+
+      const rv = Math.max(0, Math.min(255, rough * 255));
+      dR[idx] = dR[idx + 1] = dR[idx + 2] = rv;
+      dR[idx + 3] = 255;
     }
   }
+
+  // Derive OpenGL (+Y up) tangent-space Normal Map via 3x3 Sobel filter
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const tl = heights[ym * size + xm], tc = heights[ym * size + x], tr = heights[ym * size + xp];
+      const ml = heights[y * size + xm],                               mr = heights[y * size + xp];
+      const bl = heights[yp * size + xm], bc = heights[yp * size + x], br = heights[yp * size + xp];
+      const dx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+      const dy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+      let nx = -dx * normalStrength;
+      let ny = dy * normalStrength;
+      let nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      const idx = (y * size + x) * 4;
+      dN[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      dN[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      dN[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      dN[idx + 3] = 255;
+    }
+  }
+
   ctxC.putImageData(imgC, 0, 0);
-  ctxB.putImageData(imgB, 0, 0);
+  ctxN.putImageData(imgN, 0, 0);
+  ctxR.putImageData(imgR, 0, 0);
 
   const map = new THREE.CanvasTexture(cCol);
-  const bumpMap = new THREE.CanvasTexture(cBmp);
-  for (const t of [map, bumpMap]) {
+  const normalMap = new THREE.CanvasTexture(cNorm);
+  const roughnessMap = new THREE.CanvasTexture(cRough);
+  for (const t of [map, normalMap, roughnessMap]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   }
-  return { map, bumpMap };
+  return { map, normalMap, roughnessMap };
+}
+
+function makeSoftCircleTex(innerRgba, outerRgba, size = 128) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  g.addColorStop(0, innerRgba);
+  g.addColorStop(0.55, innerRgba);
+  g.addColorStop(1, outerRgba);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(c);
 }
 
 const PROC_TEX = {
-  grass: makeNoiseTexPair('grass', 192),
-  dirt: makeNoiseTexPair('dirt', 192),
-  wood: makeNoiseTexPair('wood', 192),
-  ice: makeNoiseTexPair('ice', 192),
-  chocolate: makeNoiseTexPair('chocolate', 192),
-  wall: makeNoiseTexPair('wall', 192),
-  fur: makeNoiseTexPair('fur', 128)
+  grass: makePBRTextureSet('grass', 128, 2.8),
+  dirt: makePBRTextureSet('dirt', 128, 3.2),
+  wood: makePBRTextureSet('wood', 128, 3.0),
+  ice: makePBRTextureSet('ice', 128, 2.2),
+  chocolate: makePBRTextureSet('chocolate', 128, 2.4),
+  wall: makePBRTextureSet('wall', 128, 3.5),
+  fur: makePBRTextureSet('fur', 96, 1.5),
+  shadowDisc: makeSoftCircleTex('rgba(16, 32, 20, 0.46)', 'rgba(16, 32, 20, 0.0)', 128),
+  mistRibbon: makeSoftCircleTex('rgba(240, 250, 255, 0.24)', 'rgba(240, 250, 255, 0.0)', 128)
 };
 
 // ThreeNode-style Procedural Sky Dome Shader with Sun Disc & FBM Clouds
 const skyUniforms = {
-  uTopColor: { value: new THREE.Color('#2563eb') },
-  uMidColor: { value: new THREE.Color('#7dd3fc') },
-  uBotColor: { value: new THREE.Color('#fef3c7') },
+  uTopColor: { value: new THREE.Color('#1d4b82') },
+  uMidColor: { value: new THREE.Color('#7db1d8') },
+  uBotColor: { value: new THREE.Color('#e8e4d8') },
   uSunDir: { value: new THREE.Vector3(0.45, 0.72, -0.52).normalize() },
-  uSunColor: { value: new THREE.Color('#fff7d6') },
+  uSunColor: { value: new THREE.Color('#fff5dc') },
   uTime: { value: 0 }
 };
 
 function createSkyDome() {
-  const geo = new THREE.SphereGeometry(135, 36, 24);
+  const geo = new THREE.SphereGeometry(145, 40, 28);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -1403,7 +1468,7 @@ function createSkyDome() {
       varying vec3 vWorldPos;
 
       float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
       }
       float noise(vec2 p) {
         vec2 i = floor(p);
@@ -1413,32 +1478,47 @@ function createSkyDome() {
                    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
       }
       float fbm(vec2 p) {
-        float v = 0.0, a = 0.5;
-        for (int i = 0; i < 4; i++) {
+        float v = 0.0, a = 0.52;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 5; i++) {
           v += a * noise(p);
-          p *= 2.03;
-          a *= 0.5;
+          p = rot * p * 2.04;
+          a *= 0.48;
         }
         return v;
       }
       void main() {
         vec3 dir = normalize(vWorldPos);
         float h = dir.y;
-        vec3 col = mix(uBotColor, uMidColor, smoothstep(-0.08, 0.24, h));
-        col = mix(col, uTopColor, smoothstep(0.24, 0.86, h));
+        // Realistic Rayleigh zenith-to-horizon scattering + warm horizon haze
+        vec3 col = mix(uBotColor, uMidColor, smoothstep(-0.06, 0.22, h));
+        col = mix(col, uTopColor, pow(clamp(h, 0.0, 1.0), 0.65));
 
-        // Atmospheric sun glow & solar disc
-        float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-        col += uSunColor * pow(sunAmt, 10.0) * 0.34;
-        col += uSunColor * smoothstep(0.994, 0.9985, sunAmt) * 0.85;
+        vec3 sunD = normalize(uSunDir);
+        float sunAmt = max(dot(dir, sunD), 0.0);
+        // Mie scattering aureole + crisp solar disc
+        col += uSunColor * pow(sunAmt, 6.0) * 0.26;
+        col += uSunColor * pow(sunAmt, 64.0) * 0.45;
+        col += uSunColor * smoothstep(0.9965, 0.9992, sunAmt) * 1.1;
 
-        // Animated procedural FBM sky clouds
-        if (h > 0.04) {
-          vec2 uv = dir.xz / (h + 0.24) * 1.45 + vec2(uTime * 0.018, uTime * 0.005);
-          float cl = fbm(uv);
-          float cloudMask = smoothstep(0.50, 0.78, cl) * smoothstep(0.04, 0.26, h) * smoothstep(0.92, 0.45, h);
-          vec3 cloudCol = mix(vec3(1.0, 0.99, 0.96), uSunColor, pow(sunAmt, 3.0) * 0.55);
-          col = mix(col, cloudCol, cloudMask * 0.72);
+        // Volumetric-lit multi-layer cumulus cloudscape with shadowed undersides & silver lining
+        if (h > 0.02) {
+          vec2 uv = dir.xz / (h + 0.20) * 1.35 + vec2(uTime * 0.012, uTime * 0.004);
+          float baseC = fbm(uv);
+          float detailC = fbm(uv * 2.4 - vec2(uTime * 0.008, 0.0));
+          float density = smoothstep(0.46, 0.82, baseC * 0.72 + detailC * 0.28);
+          float horizonFade = smoothstep(0.02, 0.22, h) * smoothstep(0.94, 0.48, h);
+          float mask = density * horizonFade;
+
+          // Directional self-shadowing sample toward sun
+          float sunSample = fbm(uv + sunD.xz * 0.14);
+          float lit = clamp((baseC - sunSample) * 2.2 + 0.68, 0.25, 1.0);
+          vec3 shadowCol = mix(uMidColor * 0.72, vec3(0.54, 0.62, 0.72), 0.55);
+          vec3 brightCol = mix(vec3(0.98, 0.98, 0.97), uSunColor, pow(sunAmt, 2.5) * 0.65);
+          vec3 cloudCol = mix(shadowCol, brightCol, lit);
+          // Silver lining rim near sun
+          cloudCol += uSunColor * pow(sunAmt, 12.0) * (1.0 - density * 0.65) * 0.45;
+          col = mix(col, cloudCol, mask * 0.86);
         }
         gl_FragColor = vec4(col, 1.0);
       }
@@ -1452,14 +1532,15 @@ studioScene.add(createSkyDome());
 
 // Depth Lighting Rig for both scenes
 function setupLights(targetScene) {
-  const hemi = new THREE.HemisphereLight('#fffdf5', '#5aa469', 0.95);
+  const hemi = new THREE.HemisphereLight('#cce6ff', '#3c5230', 0.88);
   targetScene.add(hemi);
-  const sun = new THREE.DirectionalLight('#fff5db', 1.78);
-  sun.position.set(14, 24, 16);
+  const sun = new THREE.DirectionalLight('#ffecd0', 1.65);
+  sun.position.set(15, 22, 16);
   sun.castShadow = true;
   const smSize = isMobileViewport() ? 1024 : 2048;
   sun.shadow.mapSize.set(smSize, smSize);
-  sun.shadow.bias = -0.0005;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.025;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 96;
   sun.shadow.camera.left = -30;
@@ -1467,10 +1548,10 @@ function setupLights(targetScene) {
   sun.shadow.camera.top = 24;
   sun.shadow.camera.bottom = -16;
   targetScene.add(sun);
-  const rim = new THREE.DirectionalLight('#7dd3fc', 0.65);
-  rim.position.set(-14, 11, -16);
+  const rim = new THREE.DirectionalLight('#8ec5fc', 0.62);
+  rim.position.set(-15, 11, -16);
   targetScene.add(rim);
-  const bounce = new THREE.DirectionalLight('#fcd34d', 0.28);
+  const bounce = new THREE.DirectionalLight('#c4a46b', 0.26);
   bounce.position.set(0, -10, 10);
   targetScene.add(bounce);
   return { hemi, sun, rim, bounce };
@@ -1536,11 +1617,18 @@ function enhanceScultaModel(root) {
       child.receiveShadow = true;
       if (child.material) {
         child.material = child.material.clone();
-        child.material.bumpMap = PROC_TEX.fur.bumpMap;
-        child.material.bumpScale = 0.014 * shaderState.noise;
-        child.material.userData.baseBump = 0.014;
+        const isEyeOrNose = child.name && (child.name.includes('eye') || child.name.includes('nose'));
+        if (isEyeOrNose) {
+          child.material.roughness = 0.14;
+          child.material.metalness = 0.08;
+        } else {
+          child.material.normalMap = PROC_TEX.fur.normalMap;
+          child.material.normalScale = new THREE.Vector2(0.28 * shaderState.noise, 0.28 * shaderState.noise);
+          child.material.roughnessMap = PROC_TEX.fur.roughnessMap;
+          child.material.userData.baseNormal = 0.28;
+        }
         child.material.emissive = new THREE.Color('#fff4d6');
-        child.material.emissiveIntensity = 0.04;
+        child.material.emissiveIntensity = 0.035;
       }
     }
   });
@@ -1602,6 +1690,8 @@ gameScene.add(worldGroup);
 
 const dynamicObjects = {
   playerMesh: null,
+  rollPivot: null,
+  contactShadow: null,
   acornMesh: null,
   burrowMesh: null,
   vineMesh: null,
@@ -1611,6 +1701,9 @@ const dynamicObjects = {
   shamanMeshes: [],
   clouds: [],
   godRays: [],
+  foliage: [],
+  mistRibbons: [],
+  windLeaves: [],
   pollenPoints: null,
   acornLight: null,
   burrowLight: null,
@@ -1629,11 +1722,21 @@ const player = {
   onSurface: 'grass',
   wallDir: 0,
   rolling: 0,
+  rollDuration: 0.46,
   rollCooldown: 0,
   rollAngle: 0,
+  rollDustTimer: 0,
+  stepDustSign: 1,
   squashY: 1.0,
   squashXZ: 1.0,
   runPhase: 0,
+  earLag: 0,
+  earLagVel: 0,
+  headTilt: 0,
+  blinkTimer: 2.6,
+  blinkDur: 0,
+  camShake: 0,
+  camLookX: 0,
   hasAcorn: false,
   onVine: null,
   vineAngle: 0,
@@ -1684,46 +1787,135 @@ function showToast(msg) {
 // Create layered depth meadow: rolling noise hills, 3D trees, volumetric sunbeams, pollen motes & clouds
 function buildMeadowBackdrop(level) {
   const worldW = level.width * SCALE;
-  const hillTints = ['#86efac', '#4ade80', '#22c55e'];
-  for (let i = 0; i < 11; i++) {
-    const zDepth = -8.5 - (i % 3) * 5.2;
-    const hillMat = new THREE.MeshStandardMaterial({
-      color: hillTints[i % 3],
-      map: PROC_TEX.grass.map,
-      bumpMap: PROC_TEX.grass.bumpMap,
-      bumpScale: 0.08 * shaderState.noise,
-      roughness: 0.92
+  dynamicObjects.foliage = [];
+  dynamicObjects.mistRibbons = [];
+  dynamicObjects.windLeaves = [];
+
+  // Realistic displaced-vertex FBM terrain ridges (3 depth layers fading into atmospheric perspective)
+  const ridgeConfigs = [
+    { z: -9.5, y: -2.2, hAmp: 4.8, freq: 0.09, color: '#5c7c4a', seed: 12, rough: 0.92 },
+    { z: -20.0, y: -1.8, hAmp: 7.5, freq: 0.06, color: '#4c6d56', seed: 29, rough: 0.95 },
+    { z: -34.0, y: -0.5, hAmp: 12.2, freq: 0.045, color: '#5e7688', seed: 51, rough: 0.98 }
+  ];
+  for (const rc of ridgeConfigs) {
+    const spanW = worldW + 64;
+    const geo = new THREE.PlaneGeometry(spanW, 14, 40, 6);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const topFactor = (vy + 7) / 14; // 0 at bottom, 1 at ridge crest
+      const n = fbm2D(vx * rc.freq * 0.2 + 5, rc.seed * 0.1, 4, 4, rc.seed);
+      const crag = fbm2D(vx * rc.freq * 0.6 + 2, vy * 0.08 + 3, 6, 3, rc.seed + 7);
+      const ridgeH = (n * 0.72 + crag * 0.28) * rc.hAmp * topFactor;
+      pos.setY(i, vy * 0.55 + ridgeH);
+      pos.setZ(i, (crag - 0.5) * 2.4 * topFactor);
+    }
+    geo.computeVertexNormals();
+    const rMap = PROC_TEX.grass.map.clone();
+    const rNorm = PROC_TEX.grass.normalMap.clone();
+    rMap.repeat.set(Math.max(4, Math.round(spanW / 8)), 2);
+    rNorm.repeat.set(Math.max(4, Math.round(spanW / 8)), 2);
+    rMap.needsUpdate = rNorm.needsUpdate = true;
+    const mat = new THREE.MeshStandardMaterial({
+      color: rc.color, map: rMap, normalMap: rNorm,
+      normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise),
+      roughness: rc.rough, metalness: 0.0
     });
-    hillMat.userData.baseBump = 0.08;
-    const hill = new THREE.Mesh(new THREE.SphereGeometry(5.5 + (i % 3) * 2.8, 24, 14), hillMat);
-    hill.scale.set(1.9, 0.56, 0.72);
-    hill.position.set(i * (worldW / 8.5) - 5, -1.5, zDepth);
-    hill.receiveShadow = true;
-    worldGroup.add(hill);
+    mat.userData.baseNormal = 0.75;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(worldW * 0.5, rc.y, rc.z);
+    mesh.receiveShadow = true;
+    worldGroup.add(mesh);
   }
 
-  // Stylized midground 3D meadow trees for parallax depth
-  const trunkMat = new THREE.MeshStandardMaterial({
-    color: '#92400e', map: PROC_TEX.wood.map, bumpMap: PROC_TEX.wood.bumpMap, bumpScale: 0.06 * shaderState.noise, roughness: 0.88
-  });
-  trunkMat.userData.baseBump = 0.06;
-  const canopyTints = ['#16a34a', '#22c55e', '#4ade80'];
-  for (let i = 0; i < 10; i++) {
-    const tree = new THREE.Group();
-    const hScale = 0.85 + (i % 3) * 0.32;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.30, 2.4 * hScale, 10), trunkMat);
-    trunk.position.y = 1.2 * hScale;
-    const cMat = new THREE.MeshStandardMaterial({
-      color: canopyTints[i % 3], map: PROC_TEX.grass.map, bumpMap: PROC_TEX.grass.bumpMap, bumpScale: 0.05 * shaderState.noise, roughness: 0.85
+  // Soft low-lying valley mist ribbons drifting between terrain layers
+  for (let i = 0; i < 7; i++) {
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: PROC_TEX.mistRibbon,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false
     });
-    cMat.userData.baseBump = 0.05;
-    const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.25 * hScale, 1), cMat);
-    crown1.position.set(0, 2.6 * hScale, 0);
-    const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.92 * hScale, 1), cMat);
-    crown2.position.set(0.65 * hScale, 2.2 * hScale, 0.25);
-    tree.add(trunk, crown1, crown2);
-    tree.position.set(i * (worldW / 8.2) - 2, -0.4 + (i % 2) * 0.4, -5.2 - (i % 3) * 2.4);
+    const mist = new THREE.Mesh(new THREE.PlaneGeometry(18, 4.8), mistMat);
+    mist.position.set(i * (worldW / 5.5) - 4, 1.4 + (i % 2) * 1.2, -6.5 - (i % 3) * 4.5);
+    worldGroup.add(mist);
+    dynamicObjects.mistRibbons.push({ mesh: mist, baseY: mist.position.y, speed: 0.18 + (i % 3) * 0.07, phase: i * 1.3 });
+  }
+
+  // Realistic organic multi-branch oak & conifer trees with bark PBR + layered foliage clusters
+  const barkMat = new THREE.MeshStandardMaterial({
+    color: '#6b4f3a', map: PROC_TEX.wood.map, normalMap: PROC_TEX.wood.normalMap,
+    normalScale: new THREE.Vector2(1.1 * shaderState.noise, 1.1 * shaderState.noise),
+    roughnessMap: PROC_TEX.wood.roughnessMap, roughness: 0.92
+  });
+  barkMat.userData.baseNormal = 1.1;
+  const leafPalette = ['#385e2e', '#467036', '#2e5028', '#527c3d'];
+  for (let i = 0; i < 12; i++) {
+    const tree = new THREE.Group();
+    const hScale = 0.9 + (i % 3) * 0.34;
+    const isPine = i % 3 === 1;
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * hScale, 0.27 * hScale, 3.0 * hScale, 10), barkMat);
+    trunk.position.y = 1.5 * hScale;
+    trunk.rotation.z = (i % 2 === 0 ? 0.04 : -0.04);
+    tree.add(trunk);
+
+    const cMat = new THREE.MeshStandardMaterial({
+      color: leafPalette[i % leafPalette.length], map: PROC_TEX.grass.map, normalMap: PROC_TEX.grass.normalMap,
+      normalScale: new THREE.Vector2(0.8 * shaderState.noise, 0.8 * shaderState.noise),
+      roughnessMap: PROC_TEX.grass.roughnessMap, roughness: 0.86
+    });
+    cMat.userData.baseNormal = 0.8;
+
+    if (isPine) {
+      for (let tier = 0; tier < 4; tier++) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry((1.35 - tier * 0.25) * hScale, (1.45 - tier * 0.12) * hScale, 9), cMat);
+        cone.position.y = (1.7 + tier * 0.78) * hScale;
+        cone.rotation.y = tier * 0.7;
+        tree.add(cone);
+      }
+    } else {
+      // Natural branching limbs + organic clustered leaf canopy
+      const brL = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * hScale, 0.10 * hScale, 1.2 * hScale, 7), barkMat);
+      brL.position.set(-0.42 * hScale, 2.35 * hScale, 0); brL.rotation.z = 0.62;
+      const brR = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * hScale, 0.10 * hScale, 1.15 * hScale, 7), barkMat);
+      brR.position.set(0.45 * hScale, 2.5 * hScale, 0.1 * hScale); brR.rotation.z = -0.58;
+      tree.add(brL, brR);
+      const puffs = [
+        [0, 3.25, 0, 1.12], [-0.72, 2.85, 0.15, 0.86], [0.76, 2.95, -0.1, 0.88],
+        [-0.25, 3.7, -0.18, 0.78], [0.35, 3.55, 0.22, 0.74]
+      ];
+      for (const [px, py, pz, pr] of puffs) {
+        const cl = new THREE.Mesh(new THREE.IcosahedronGeometry(pr * hScale, 2), cMat);
+        cl.position.set(px * hScale, py * hScale, pz * hScale);
+        cl.scale.set(1.12, 0.84, 1.0);
+        tree.add(cl);
+      }
+    }
+    tree.position.set(i * (worldW / 9.5) - 3, -0.45 + (i % 2) * 0.35, -5.0 - (i % 3) * 2.8);
     worldGroup.add(tree);
+    dynamicObjects.foliage.push({ mesh: tree, phase: i * 0.9, amp: 0.022 });
+  }
+
+  // Gently tumbling wind-blown natural meadow leaves
+  const leafGeo = new THREE.CircleGeometry(0.10, 6);
+  const leafColors = ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
+  const leafCount = isMobileViewport() ? 14 : 26;
+  for (let i = 0; i < leafCount; i++) {
+    const lMat = new THREE.MeshStandardMaterial({
+      color: leafColors[i % leafColors.length], side: THREE.DoubleSide, roughness: 0.62
+    });
+    const leaf = new THREE.Mesh(leafGeo, lMat);
+    leaf.scale.set(1.4, 0.58, 1);
+    leaf.position.set(Math.random() * (worldW + 10) - 4, 2 + Math.random() * 11, (Math.random() - 0.5) * 6);
+    worldGroup.add(leaf);
+    dynamicObjects.windLeaves.push({
+      mesh: leaf,
+      vx: 0.55 + Math.random() * 0.55,
+      vy: -(0.18 + Math.random() * 0.25),
+      spin: 1.4 + Math.random() * 2.2,
+      phase: Math.random() * 6.28
+    });
   }
 
   // Volumetric sunbeam god-ray shafts with soft feathered Fresnel edge shader
@@ -1789,67 +1981,54 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(pollen);
   dynamicObjects.pollenPoints = pollen;
 
-  // Stylized floating 3D clouds
+  // Clouds are now rendered volumetrically in the Rayleigh-Mie sky dome shader
   dynamicObjects.clouds = [];
-  for (let i = 0; i < 8; i++) {
-    const cloud = new THREE.Group();
-    const cMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.94 });
-    for (let j = 0; j < 3; j++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.95 - j * 0.14, 14, 10), cMat);
-      puff.position.set((j - 1) * 0.9, j === 1 ? 0.35 : 0, 0);
-      cloud.add(puff);
-    }
-    cloud.position.set(i * 7.2 + 2, 11.5 + (i % 3) * 1.4, -7.5 - (i % 2) * 3);
-    worldGroup.add(cloud);
-    dynamicObjects.clouds.push(cloud);
-  }
 }
 
 function getSurfaceMaterial(kind, w = 2, h = 1) {
   const repX = Math.max(1, Math.round(w / 2.2));
   const repY = Math.max(1, Math.round(h / 1.8));
-  const cloneTex = (pair) => {
-    const m = pair.map.clone();
-    const b = pair.bumpMap.clone();
-    m.repeat.set(repX, repY); b.repeat.set(repX, repY);
-    m.needsUpdate = b.needsUpdate = true;
-    return { m, b };
+  const cloneSet = (set) => {
+    const m = set.map.clone(), n = set.normalMap.clone(), r = set.roughnessMap.clone();
+    m.repeat.set(repX, repY); n.repeat.set(repX, repY); r.repeat.set(repX, repY);
+    m.needsUpdate = n.needsUpdate = r.needsUpdate = true;
+    return { m, n, r };
   };
   let mat;
   switch (kind) {
     case 'ice': {
-      const { m, b } = cloneTex(PROC_TEX.ice);
-      mat = new THREE.MeshStandardMaterial({ color: '#bae6fd', map: m, bumpMap: b, bumpScale: 0.05 * shaderState.noise, roughness: 0.14, metalness: 0.16 });
-      mat.userData.baseBump = 0.05;
+      const { m, n, r } = cloneSet(PROC_TEX.ice);
+      mat = new THREE.MeshStandardMaterial({ color: '#cfefff', map: m, normalMap: n, normalScale: new THREE.Vector2(0.8 * shaderState.noise, 0.8 * shaderState.noise), roughnessMap: r, roughness: 0.5, metalness: 0.18 });
+      mat.userData.baseNormal = 0.8;
       return mat;
     }
     case 'spring':
-      mat = new THREE.MeshStandardMaterial({ color: '#9333ea', bumpMap: PROC_TEX.fur.bumpMap, bumpScale: 0.03 * shaderState.noise, roughness: 0.34, metalness: 0.15 });
-      mat.userData.baseBump = 0.03;
+      mat = new THREE.MeshStandardMaterial({ color: '#9333ea', normalMap: PROC_TEX.fur.normalMap, normalScale: new THREE.Vector2(0.45 * shaderState.noise, 0.45 * shaderState.noise), roughness: 0.34, metalness: 0.15 });
+      mat.userData.baseNormal = 0.45;
       return mat;
     case 'chocolate': {
-      const { m, b } = cloneTex(PROC_TEX.chocolate);
-      mat = new THREE.MeshStandardMaterial({ color: '#8a5233', map: m, bumpMap: b, bumpScale: 0.06 * shaderState.noise, roughness: 0.48, metalness: 0.08 });
-      mat.userData.baseBump = 0.06;
+      const { m, n, r } = cloneSet(PROC_TEX.chocolate);
+      mat = new THREE.MeshStandardMaterial({ color: '#945a38', map: m, normalMap: n, normalScale: new THREE.Vector2(0.9 * shaderState.noise, 0.9 * shaderState.noise), roughnessMap: r, roughness: 0.72, metalness: 0.08 });
+      mat.userData.baseNormal = 0.9;
       return mat;
     }
     case 'wood':
     case 'crate': {
-      const { m, b } = cloneTex(PROC_TEX.wood);
-      mat = new THREE.MeshStandardMaterial({ color: '#d49a5d', map: m, bumpMap: b, bumpScale: 0.07 * shaderState.noise, roughness: 0.72, metalness: 0.02 });
-      mat.userData.baseBump = 0.07;
+      const { m, n, r } = cloneSet(PROC_TEX.wood);
+      mat = new THREE.MeshStandardMaterial({ color: '#c49b72', map: m, normalMap: n, normalScale: new THREE.Vector2(1.25 * shaderState.noise, 1.25 * shaderState.noise), roughnessMap: r, roughness: 0.90, metalness: 0.03 });
+      mat.userData.baseNormal = 1.05;
       return mat;
     }
     case 'wall': {
-      const { m, b } = cloneTex(PROC_TEX.wall);
-      mat = new THREE.MeshStandardMaterial({ color: '#a1887f', map: m, bumpMap: b, bumpScale: 0.09 * shaderState.noise, roughness: 0.86, metalness: 0.02 });
-      mat.userData.baseBump = 0.09;
+      const { m, n, r } = cloneSet(PROC_TEX.wall);
+      mat = new THREE.MeshStandardMaterial({ color: '#b59d93', map: m, normalMap: n, normalScale: new THREE.Vector2(1.25 * shaderState.noise, 1.25 * shaderState.noise), roughnessMap: r, roughness: 0.96, metalness: 0.02 });
+      mat.userData.baseNormal = 1.25;
       return mat;
     }
     default: {
-      const { m, b } = cloneTex(PROC_TEX.grass);
-      mat = new THREE.MeshStandardMaterial({ color: '#4ade80', map: m, bumpMap: b, bumpScale: 0.06 * shaderState.noise, roughness: 0.82, metalness: 0.0 });
-      mat.userData.baseBump = 0.06;
+      const { m, n, r } = cloneSet(PROC_TEX.grass);
+      mat = new THREE.MeshStandardMaterial({ color: '#5be382', map: m, normalMap: n, normalScale: new THREE.Vector2(0.85 * shaderState.noise, 0.85 * shaderState.noise), roughnessMap: r, roughness: 0.92, metalness: 0.0 });
+      mat.userData.baseNormal = 0.85;
       return mat;
     }
   }
@@ -1863,48 +2042,71 @@ function createPlatformMesh(p, levelH) {
 
   if (p.kind === 'grass') {
     const repX = Math.max(1, Math.round(w / 2.4));
-    const dMap = PROC_TEX.dirt.map.clone();
-    const dBmp = PROC_TEX.dirt.bumpMap.clone();
-    dMap.repeat.set(repX, Math.max(1, Math.round(h / 1.8)));
-    dBmp.repeat.set(repX, Math.max(1, Math.round(h / 1.8)));
-    dMap.needsUpdate = dBmp.needsUpdate = true;
-    const dirtMat = new THREE.MeshStandardMaterial({ color: '#b87a4b', map: dMap, bumpMap: dBmp, bumpScale: 0.09 * shaderState.noise, roughness: 0.92 });
-    dirtMat.userData.baseBump = 0.09;
+    const repY = Math.max(1, Math.round(h / 1.8));
+    const dMap = PROC_TEX.dirt.map.clone(), dNorm = PROC_TEX.dirt.normalMap.clone(), dRough = PROC_TEX.dirt.roughnessMap.clone();
+    dMap.repeat.set(repX, repY); dNorm.repeat.set(repX, repY); dRough.repeat.set(repX, repY);
+    dMap.needsUpdate = dNorm.needsUpdate = dRough.needsUpdate = true;
+    const dirtMat = new THREE.MeshStandardMaterial({
+      color: '#a37b5c', map: dMap, normalMap: dNorm,
+      normalScale: new THREE.Vector2(1.35 * shaderState.noise, 1.35 * shaderState.noise),
+      roughnessMap: dRough, roughness: 0.96
+    });
+    dirtMat.userData.baseNormal = 1.35;
 
-    const gMap = PROC_TEX.grass.map.clone();
-    const gBmp = PROC_TEX.grass.bumpMap.clone();
-    gMap.repeat.set(repX, 1);
-    gBmp.repeat.set(repX, 1);
-    gMap.needsUpdate = gBmp.needsUpdate = true;
-    const turfMat = new THREE.MeshStandardMaterial({ color: '#38d36b', map: gMap, bumpMap: gBmp, bumpScale: 0.075 * shaderState.noise, roughness: 0.78 });
-    turfMat.userData.baseBump = 0.075;
+    const gMap = PROC_TEX.grass.map.clone(), gNorm = PROC_TEX.grass.normalMap.clone(), gRough = PROC_TEX.grass.roughnessMap.clone();
+    gMap.repeat.set(repX, 1); gNorm.repeat.set(repX, 1); gRough.repeat.set(repX, 1);
+    gMap.needsUpdate = gNorm.needsUpdate = gRough.needsUpdate = true;
+    const turfMat = new THREE.MeshStandardMaterial({
+      color: '#7fa668', map: gMap, normalMap: gNorm,
+      normalScale: new THREE.Vector2(1.15 * shaderState.noise, 1.15 * shaderState.noise),
+      roughnessMap: gRough, roughness: 0.90
+    });
+    turfMat.userData.baseNormal = 1.15;
 
     const dirt = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.78, depth), dirtMat);
     dirt.position.y = -h * 0.11;
     dirt.receiveShadow = true;
-    const turf = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, h * 0.28, depth + 0.14), turfMat);
+    const turf = new THREE.Mesh(new THREE.BoxGeometry(w + 0.10, h * 0.28, depth + 0.16), turfMat);
     turf.position.y = h * 0.36;
     turf.receiveShadow = true;
     turf.castShadow = true;
     group.add(dirt, turf);
 
-    // Decorative 3D wildflowers & grass tufts along the back/front edge of wide grass platforms
-    const flowerCount = Math.min(8, Math.floor(w / 2.6));
-    const petalColors = ['#fde047', '#fb7185', '#f8fafc', '#c084fc'];
-    for (let f = 0; f < flowerCount; f++) {
-      const fx = -w * 0.42 + (f + 0.5) * (w * 0.84 / flowerCount);
-      const fz = (f % 2 === 0 ? -1.15 : 1.15);
-      const stem = new THREE.Mesh(
-        new THREE.ConeGeometry(0.09, 0.28, 5),
-        new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.85 })
-      );
-      stem.position.set(fx, h * 0.5 + 0.12, fz);
-      const bud = new THREE.Mesh(
-        new THREE.SphereGeometry(0.08, 8, 6),
-        new THREE.MeshStandardMaterial({ color: petalColors[f % petalColors.length], roughness: 0.5 })
-      );
-      bud.position.set(fx, h * 0.5 + 0.26, fz);
-      group.add(stem, bud);
+    // Realistic wind-swaying multi-blade grass clumps, daisies & mossy stones along meadow edge
+    const tuftCount = Math.min(18, Math.floor(w / 1.35));
+    const bladeMat = new THREE.MeshStandardMaterial({ color: '#4c7538', roughness: 0.82 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: '#7c7870', normalMap: PROC_TEX.wall.normalMap, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.88 });
+    const petalColors = ['#f8fafc', '#facc15', '#f472b6', '#e0e7ff'];
+    for (let f = 0; f < tuftCount; f++) {
+      const fx = -w * 0.45 + (f + 0.5) * (w * 0.90 / tuftCount);
+      const fz = (f % 2 === 0 ? -1.16 : 1.16);
+      const tuft = new THREE.Group();
+      tuft.position.set(fx, h * 0.5, fz);
+      for (let b = -1; b <= 1; b++) {
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.26 + Math.abs(b) * 0.05, 4), bladeMat);
+        blade.position.set(b * 0.055, 0.12, (b % 2) * 0.03);
+        blade.rotation.z = b * 0.24;
+        tuft.add(blade);
+      }
+      if (f % 3 === 0) {
+        const flower = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.065, 0),
+          new THREE.MeshStandardMaterial({ color: petalColors[f % petalColors.length], roughness: 0.55 })
+        );
+        flower.position.set(0, 0.28, 0);
+        flower.scale.set(1.2, 0.55, 1.2);
+        tuft.add(flower);
+      } else if (f % 5 === 2) {
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 1), stoneMat);
+        rock.position.set(0.12, 0.05, 0.06);
+        rock.scale.set(1.3, 0.6, 1.0);
+        group.add(rock);
+        rock.position.x += fx;
+        rock.position.y += h * 0.5;
+        rock.position.z += fz;
+      }
+      group.add(tuft);
+      dynamicObjects.foliage.push({ mesh: tuft, phase: fx * 1.4 + f, amp: 0.15 });
     }
   } else {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth), getSurfaceMaterial(p.kind, w, h));
@@ -2042,17 +2244,39 @@ function loadLevel(levelId) {
 
 function mountPlayerHero() {
   if (dynamicObjects.playerMesh) worldGroup.remove(dynamicObjects.playerMesh);
-  const hero = cloneScultaModel(selectedHeroId, 0.96);
-  hero.position.set(toWX(player.x), toWY(player.y, activeLevel.height), 0);
-  worldGroup.add(hero);
-  dynamicObjects.playerMesh = hero;
+  if (dynamicObjects.contactShadow) worldGroup.remove(dynamicObjects.contactShadow);
 
-  // Index articulated Sculta parts & store their rest positions for procedural animation
+  // 3-level animation rig: playerRig (ground/yaw) -> rollPivot (center of mass at y=0.58) -> heroInner
+  const rig = new THREE.Group();
+  const rollPivot = new THREE.Group();
+  rollPivot.position.set(0, 0.58, 0);
+  const hero = cloneScultaModel(selectedHeroId, 0.96);
+  hero.position.set(0, -0.58, 0);
+  rollPivot.add(hero);
+  rig.add(rollPivot);
+  rig.position.set(toWX(player.x), toWY(player.y, activeLevel.height), 0);
+  worldGroup.add(rig);
+
+  dynamicObjects.playerMesh = rig;
+  dynamicObjects.rollPivot = rollPivot;
+
+  // Soft grounded contact shadow (AO disc) directly under the hero
+  const shMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.55, 1.15),
+    new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.72, depthWrite: false })
+  );
+  shMesh.rotation.x = -Math.PI / 2;
+  shMesh.position.set(toWX(player.x), toWY(player.y, activeLevel.height) + 0.025, 0);
+  worldGroup.add(shMesh);
+  dynamicObjects.contactShadow = shMesh;
+
+  // Index ALL articulated Sculta parts & store their rest transforms
   player.parts = {};
   hero.traverse((c) => {
     if (c.isMesh && c.name) {
       c.userData.basePos = c.position.clone();
       c.userData.baseRot = c.rotation.clone();
+      c.userData.baseScale = c.scale.clone();
       player.parts[c.name] = c;
     }
   });
@@ -2258,8 +2482,31 @@ function stepPhysics(dt, time) {
   }
 
   if (player.rolling > 0) {
-    player.rolling -= dt;
-    player.rollAngle += dt * 16.5;
+    player.rolling = Math.max(0, player.rolling - dt);
+    const prog = 1 - (player.rolling / player.rollDuration);
+    // Natural 3-phase somersault curve: brief anticipation dip (0..0.14), eased 360° tuck spin (0.14..0.86), uncurl settle (0.86..1)
+    if (prog < 0.14) {
+      const p = prog / 0.14;
+      player.rollAngle = -0.18 * Math.sin(p * Math.PI * 0.5);
+    } else if (prog < 0.86) {
+      const p = (prog - 0.14) / 0.72;
+      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      player.rollAngle = -0.18 + eased * (Math.PI * 2 + 0.24);
+    } else {
+      const p = (prog - 0.86) / 0.14;
+      player.rollAngle = (Math.PI * 2 + 0.06) * (1 - p) + (Math.PI * 2) * p;
+    }
+    // Trailing roll dust puffs along the ground
+    player.rollDustTimer -= dt;
+    if (player.grounded && player.rollDustTimer <= 0 && prog > 0.12 && prog < 0.84) {
+      player.rollDustTimer = 0.065;
+      spawnBurst(toWX(player.x - player.facing * 14), toWY(player.y, activeLevel.height) + 0.05, 0xfef3c7, 2, 1.35);
+    }
+    if (player.rolling === 0) {
+      player.rollAngle = 0;
+      player.squashY = 1.09;
+      player.squashXZ = 0.94;
+    }
   } else {
     player.rollAngle = 0;
   }
@@ -2315,10 +2562,13 @@ function stepPhysics(dt, time) {
           SFX.bounce();
           spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xc084fc, 10, 3.4);
         } else {
-          if (!player.wasGrounded && prevVy > 160) {
-            player.squashY = 0.78;
-            player.squashXZ = 1.15;
-            spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xe2e8f0, 6, 2.0);
+          if (!player.wasGrounded && prevVy > 150) {
+            const impact = Math.min(1, (prevVy - 150) / 560);
+            player.squashY = 0.86 - impact * 0.16;
+            player.squashXZ = 1.08 + impact * 0.14;
+            player.earLagVel -= 3.5 + impact * 5.0;
+            player.camShake = Math.max(player.camShake, impact * 0.16);
+            spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.04, 0xf1f5f9, 5 + Math.round(impact * 5), 1.6 + impact * 1.4);
           }
           player.vy = 0;
         }
@@ -2445,14 +2695,16 @@ function releaseJump() {
 
 function performRoll() {
   ensureAudio();
-  if (player.rollCooldown > 0) return;
-  player.rolling = 0.36;
-  player.rollCooldown = 0.55;
-  player.vx = player.facing * 460;
-  player.squashY = 0.84;
-  player.squashXZ = 1.14;
+  if (player.rollCooldown > 0 || player.rolling > 0) return;
+  player.rollDuration = 0.46;
+  player.rolling = player.rollDuration;
+  player.rollCooldown = 0.62;
+  player.rollDustTimer = 0.02;
+  player.vx = player.facing * 455;
+  player.squashY = 0.80;
+  player.squashXZ = 1.16;
   SFX.shaman();
-  spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xfde68a, 7, 2.5);
+  spawnBurst(toWX(player.x - player.facing * 10), toWY(player.y, activeLevel.height) + 0.08, 0xfde68a, 7, 2.3);
 }
 
 // =========================================================================
@@ -2561,19 +2813,21 @@ function applyNodeGraphParams() {
   }
 
   if (shaderState.sunset) {
-    skyUniforms.uTopColor.value.set('#312e81');
-    skyUniforms.uMidColor.value.set('#f97316');
-    skyUniforms.uBotColor.value.set('#fde68a');
-    skyUniforms.uSunColor.value.set('#fed7aa');
-    gameScene.fog.color.set('#fbd4b4');
-    studioScene.fog.color.set('#fce0c8');
+    skyUniforms.uTopColor.value.set('#1e2248');
+    skyUniforms.uMidColor.value.set('#d97736');
+    skyUniforms.uBotColor.value.set('#f6cba0');
+    skyUniforms.uSunColor.value.set('#ffedd5');
+    gameScene.fog.color.set('#e6b898');
+    studioScene.fog.color.set('#edd0ba');
+    // Sunset lighting handled by sky dome + cinema rig
   } else {
-    skyUniforms.uTopColor.value.set('#2563eb');
-    skyUniforms.uMidColor.value.set('#7dd3fc');
-    skyUniforms.uBotColor.value.set('#fef3c7');
-    skyUniforms.uSunColor.value.set('#fff7d6');
-    gameScene.fog.color.set('#d8f1ff');
-    studioScene.fog.color.set('#e4f4ff');
+    skyUniforms.uTopColor.value.set('#1d4b82');
+    skyUniforms.uMidColor.value.set('#7db1d8');
+    skyUniforms.uBotColor.value.set('#e8e4d8');
+    skyUniforms.uSunColor.value.set('#fff5dc');
+    gameScene.fog.color.set('#c6dceb');
+    studioScene.fog.color.set('#d6e5f0');
+    // Day lighting handled by sky dome + cinema rig
   }
   gameScene.fog.density = 0.002 + shaderState.fog * 0.022;
   studioScene.fog.density = 0.002 + shaderState.fog * 0.024;
@@ -2589,8 +2843,9 @@ function applyNodeGraphParams() {
     root.traverse((c) => {
       if (c.isMesh && c.material) {
         c.material.wireframe = shaderState.wireframe;
-        if (c.material.bumpMap && c.material.userData && c.material.userData.baseBump) {
-          c.material.bumpScale = c.material.userData.baseBump * shaderState.noise;
+        if (c.material.normalMap && c.material.userData && c.material.userData.baseNormal) {
+          const ns = c.material.userData.baseNormal * shaderState.noise;
+          c.material.normalScale.set(ns, ns);
         }
         if (c.material.emissiveIntensity !== undefined && c.material.emissive) {
           c.material.emissiveIntensity = 0.03 + shaderState.rim * 0.14;
@@ -2777,63 +3032,183 @@ function animate(now) {
   if (appMode === 'play') {
     stepPhysics(dt, t);
 
-    // Animate 3D Hero (articulated Sculta limbs/ears/tail, squash & stretch, smooth 3/4 turn, lean)
-    if (dynamicObjects.playerMesh) {
-      const m = dynamicObjects.playerMesh;
-      const speedRatio = Math.min(1.2, Math.abs(player.vx) / 300);
-      const isMoving = player.grounded && speedRatio > 0.06;
-      if (isMoving) player.runPhase += dt * (9 + speedRatio * 9);
+    // Semi-Realistic Procedural Character Animation (Center-of-Mass Roll + Articulated Gait + Spring Secondary Motion)
+    if (dynamicObjects.playerMesh && dynamicObjects.rollPivot) {
+      const rig = dynamicObjects.playerMesh;
+      const rp = dynamicObjects.rollPivot;
+      const speedRatio = Math.min(1.25, Math.abs(player.vx) / 310);
+      const isRolling = player.rolling > 0;
+      const isMoving = player.grounded && !isRolling && speedRatio > 0.05;
+      const isSkidding = player.grounded && !isRolling && ((keys.left && player.vx > 85) || (keys.right && player.vx < -85));
+
+      // Advance natural gait phase & spawn subtle footstep dust at each plant
+      if (isMoving) {
+        const prevSin = Math.sin(player.runPhase);
+        player.runPhase += dt * (8.5 + speedRatio * 9.5);
+        const curSin = Math.sin(player.runPhase);
+        if (speedRatio > 0.45 && ((prevSin < 0 && curSin >= 0) || (prevSin > 0 && curSin <= 0))) {
+          spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.03, 0xe7e5e4, 1, 0.9);
+        }
+      } else if (!isRolling) {
+        player.runPhase *= Math.pow(0.05, dt);
+      }
+      if (isSkidding && Math.random() < 0.35) {
+        spawnBurst(toWX(player.x + player.facing * 10), toWY(player.y, activeLevel.height) + 0.04, 0xf1f5f9, 2, 1.3);
+      }
 
       // Smooth spring recovery for squash & stretch
-      player.squashY += (1.0 - player.squashY) * Math.min(1, dt * 13);
-      player.squashXZ += (1.0 - player.squashXZ) * Math.min(1, dt * 13);
+      player.squashY += (1.0 - player.squashY) * Math.min(1, dt * 11.5);
+      player.squashXZ += (1.0 - player.squashXZ) * Math.min(1, dt * 11.5);
 
+      // Spring-damper secondary physics for ears & head follow-through
+      const earTarget = isRolling ? -0.42 : (!player.grounded ? Math.max(-0.35, Math.min(0.42, player.vy * 0.00055)) : (isMoving ? -0.14 * speedRatio + Math.sin(player.runPhase * 2) * 0.07 : Math.sin(t * 2.4) * 0.035));
+      const earForce = (earTarget - player.earLag) * 68 - player.earLagVel * 9.5;
+      player.earLagVel += earForce * dt;
+      player.earLag += player.earLagVel * dt;
+
+      // Natural idle blink cycle
+      player.blinkTimer -= dt;
+      if (player.blinkTimer <= 0) {
+        player.blinkDur = 0.13;
+        player.blinkTimer = 2.6 + Math.random() * 2.4;
+      }
+      if (player.blinkDur > 0) player.blinkDur = Math.max(0, player.blinkDur - dt);
+      const eyeOpenY = player.blinkDur > 0 ? 0.12 : 1.0;
+
+      // World placement + organic gait bob / idle breathing
       const targetX = toWX(player.x);
       const targetY = toWY(player.y, activeLevel.height);
-      const walkBob = isMoving ? Math.abs(Math.sin(player.runPhase)) * 0.13 * speedRatio : Math.sin(t * 3.2) * 0.025;
-      m.position.set(targetX, targetY + walkBob, 0);
+      const breathe = Math.sin(t * 2.8) * 0.018;
+      const walkBob = isMoving ? Math.abs(Math.sin(player.runPhase)) * 0.11 * speedRatio : (isRolling ? 0 : breathe);
+      rig.position.set(targetX, targetY + walkBob, 0);
 
-      // Turn smoothly toward direction of travel (3/4 front-facing profile)
-      const targetYaw = player.facing > 0 ? Math.PI * 0.42 : -Math.PI * 0.42;
-      m.rotation.y += (targetYaw - m.rotation.y) * Math.min(1, dt * 14);
+      // Facing yaw (smooth 3/4 profile in normal play, aligned forward during roll)
+      const targetYaw = player.facing > 0 ? (isRolling ? Math.PI * 0.48 : Math.PI * 0.42) : (isRolling ? -Math.PI * 0.48 : -Math.PI * 0.42);
+      rig.rotation.y += (targetYaw - rig.rotation.y) * Math.min(1, dt * (isRolling ? 20 : 13));
 
-      // Forward run lean + airborne tilt + roll somersault
-      const targetTiltZ = isMoving ? (-player.facing * speedRatio * 0.12) : (!player.grounded ? (-player.facing * Math.max(-0.22, Math.min(0.22, player.vy * 0.0003))) : 0);
-      m.rotation.z += (targetTiltZ - m.rotation.z) * Math.min(1, dt * 12);
-      m.rotation.x = player.rolling > 0 ? player.rollAngle : 0;
+      // Center-of-mass pivot (rollPivot): forward somersault, run lean, airborne arc, wall brace
+      if (isRolling) {
+        const prog = 1 - (player.rolling / player.rollDuration);
+        const tuck = Math.sin(Math.min(1, Math.max(0, (prog - 0.08) / 0.84)) * Math.PI);
+        rp.position.y = 0.58 - tuck * 0.11;
+        rp.rotation.x = player.rollAngle; // Pure forward somersault around center of mass!
+        rp.rotation.z = 0;
+        const curlY = 1.0 - tuck * 0.16;
+        const curlZ = 1.0 - tuck * 0.12;
+        const curlX = 1.0 + tuck * 0.10;
+        rp.scale.set(curlX * player.squashXZ, curlY * player.squashY, curlZ * player.squashXZ);
+      } else {
+        rp.position.y += (0.58 - rp.position.y) * Math.min(1, dt * 16);
+        // Pitch forward when sprinting, tilt back when skidding, arc gently in mid-air
+        let targetPitchX = 0;
+        if (isSkidding) targetPitchX = -0.18;
+        else if (isMoving) targetPitchX = 0.14 * speedRatio + Math.sin(player.runPhase * 2) * 0.03;
+        else if (player.wallDir !== 0 && !player.grounded) targetPitchX = -0.16;
+        else if (!player.grounded) targetPitchX = Math.max(-0.24, Math.min(0.28, player.vy * 0.00038));
+        else if (player.onVine) targetPitchX = player.vineVel * 0.12;
 
-      // Apply squash/stretch + emote bounce
-      let sY = player.squashY;
-      let sXZ = player.squashXZ;
-      if (player.emoteTimer > 0) {
-        player.emoteTimer -= dt;
-        const eb = 1 + Math.sin(player.emoteTimer * 22) * 0.15;
-        sY *= eb;
-        sXZ /= Math.sqrt(eb);
+        // Subtle hip roll sway while walking
+        const targetRollZ = isMoving ? Math.sin(player.runPhase) * 0.055 * speedRatio : 0;
+        rp.rotation.x += (targetPitchX - rp.rotation.x) * Math.min(1, dt * 13);
+        rp.rotation.z += (targetRollZ - rp.rotation.z) * Math.min(1, dt * 11);
+
+        let sY = player.squashY * (1 + (!isMoving && player.grounded ? breathe * 0.9 : 0));
+        let sXZ = player.squashXZ * (1 - (!isMoving && player.grounded ? breathe * 0.45 : 0));
+        if (player.emoteTimer > 0) {
+          player.emoteTimer -= dt;
+          const eb = 1 + Math.sin(player.emoteTimer * 22) * 0.14;
+          sY *= eb;
+          sXZ /= Math.sqrt(eb);
+        }
+        rp.scale.set(sXZ, sY, sXZ);
       }
-      m.scale.set(0.96 * sXZ, 0.96 * sY, 0.96 * sXZ);
 
-      // Articulated Sculta child parts (feet stride, ears perk, tail wag)
-      const stride = isMoving ? Math.sin(player.runPhase) * 0.045 * speedRatio : 0;
+      // Articulated Sculta child parts (elliptical feet, counter-swinging paws, breathing chest, head stabilize, blink, ears, tail)
       const parts = player.parts;
+      const sinP = Math.sin(player.runPhase);
+      const cosP = Math.cos(player.runPhase);
+      const strideZ = isMoving ? sinP * 0.062 * speedRatio : 0;
+      const liftL = isMoving ? Math.max(0, cosP) * 0.042 * speedRatio : 0;
+      const liftR = isMoving ? Math.max(0, -cosP) * 0.042 * speedRatio : 0;
+      const tuckOffset = isRolling ? 0.032 : 0;
+
       if (parts.foot_l && parts.foot_l.userData.basePos) {
-        parts.foot_l.position.z = parts.foot_l.userData.basePos.z + stride;
-        parts.foot_l.position.y = parts.foot_l.userData.basePos.y + Math.max(0, stride * 0.65);
+        const bp = parts.foot_l.userData.basePos;
+        const airDrop = (!player.grounded && !isRolling) ? -0.025 : 0;
+        parts.foot_l.position.set(bp.x, bp.y + liftL + tuckOffset + airDrop, bp.z + strideZ);
+        parts.foot_l.rotation.x = parts.foot_l.userData.baseRot.x + (isMoving ? -cosP * 0.28 * speedRatio : (isRolling ? 0.45 : (!player.grounded ? 0.22 : 0)));
       }
       if (parts.foot_r && parts.foot_r.userData.basePos) {
-        parts.foot_r.position.z = parts.foot_r.userData.basePos.z - stride;
-        parts.foot_r.position.y = parts.foot_r.userData.basePos.y + Math.max(0, -stride * 0.65);
+        const bp = parts.foot_r.userData.basePos;
+        const airDrop = (!player.grounded && !isRolling) ? -0.015 : 0;
+        parts.foot_r.position.set(bp.x, bp.y + liftR + tuckOffset + airDrop, bp.z - strideZ);
+        parts.foot_r.rotation.x = parts.foot_r.userData.baseRot.x + (isMoving ? cosP * 0.28 * speedRatio : (isRolling ? 0.45 : (!player.grounded ? -0.18 : 0)));
       }
-      const wag = Math.sin(t * (isMoving ? 14 : 4.5)) * (isMoving ? 0.18 : 0.08);
+      // Counter-swinging paws/arms (tuck into chest on roll, reach up on jump!)
+      if (parts.paw_l && parts.paw_l.userData.basePos) {
+        const bp = parts.paw_l.userData.basePos;
+        const airLift = (!player.grounded && !isRolling) ? Math.max(-0.02, -player.vy * 0.00006) : 0;
+        parts.paw_l.position.set(bp.x, bp.y + airLift, bp.z - strideZ * 0.72);
+        parts.paw_l.rotation.x = parts.paw_l.userData.baseRot.x + (isRolling ? 0.6 : (isMoving ? sinP * 0.35 * speedRatio : (!player.grounded ? -0.45 : 0)));
+      }
+      if (parts.paw_r && parts.paw_r.userData.basePos) {
+        const bp = parts.paw_r.userData.basePos;
+        const airLift = (!player.grounded && !isRolling) ? Math.max(-0.02, -player.vy * 0.00006) : 0;
+        parts.paw_r.position.set(bp.x, bp.y + airLift, bp.z + strideZ * 0.72);
+        parts.paw_r.rotation.x = parts.paw_r.userData.baseRot.x + (isRolling ? 0.6 : (isMoving ? -sinP * 0.35 * speedRatio : (!player.grounded ? -0.45 : 0)));
+      }
+      // Head stabilization + curious idle head tilt + tuck on roll
+      const headPitch = isRolling ? 0.26 : (isMoving ? -0.07 * speedRatio : Math.sin(t * 1.4) * 0.035);
+      const headYaw = (!isMoving && !isRolling && player.grounded) ? Math.sin(t * 0.9) * 0.07 : 0;
+      for (const hName of ['head', 'muzzle', 'snout', 'cheek_l', 'cheek_r', 'nose']) {
+        if (parts[hName] && parts[hName].userData.baseRot) {
+          parts[hName].rotation.x = parts[hName].userData.baseRot.x + headPitch;
+          parts[hName].rotation.y = parts[hName].userData.baseRot.y + headYaw;
+        }
+      }
+      // Natural eyelid blink
+      for (const eyeName of ['eye_l', 'eye_r']) {
+        if (parts[eyeName] && parts[eyeName].userData.baseScale) {
+          const bs = parts[eyeName].userData.baseScale;
+          parts[eyeName].scale.set(bs.x, bs.y * eyeOpenY, bs.z);
+        }
+      }
+      // Spring-damper ear physics (outer + inner ears move together)
+      for (const eName of ['ear_l', 'ear_r', 'ear_in_l', 'ear_in_r']) {
+        if (parts[eName] && parts[eName].userData.baseRot) {
+          parts[eName].rotation.x = parts[eName].userData.baseRot.x + player.earLag;
+        }
+      }
+      // Dynamic tail counterbalance
+      const wagFreq = isRolling ? 18 : (isMoving ? 13 : 3.8);
+      const wagAmp = isRolling ? 0.08 : (isMoving ? 0.22 * speedRatio : 0.09);
+      const wag = Math.sin(t * wagFreq) * wagAmp;
       for (const tName of ['tail', 'tail_base', 'tail_tip']) {
         if (parts[tName] && parts[tName].userData.baseRot) {
           parts[tName].rotation.y = parts[tName].userData.baseRot.y + wag;
+          parts[tName].rotation.x = parts[tName].userData.baseRot.x + (isMoving ? -0.18 * speedRatio : (!player.grounded ? 0.25 : 0));
         }
       }
-      const earBob = (!player.grounded ? -player.vy * 0.00025 : Math.sin(t * 3.5) * 0.04);
-      for (const eName of ['ear_l', 'ear_r']) {
-        if (parts[eName] && parts[eName].userData.baseRot) {
-          parts[eName].rotation.x = parts[eName].userData.baseRot.x + earBob;
+
+      // Project grounded contact shadow onto the nearest platform directly below player
+      if (dynamicObjects.contactShadow) {
+        let floorY = activeLevel.height + 200;
+        const allP = [...activeLevel.platforms, ...shamanPlatforms];
+        for (const p of allP) {
+          if (player.x + player.w * 0.45 > p.x && player.x - player.w * 0.45 < p.x + p.w && p.y >= player.y - 8) {
+            if (p.y < floorY) floorY = p.y;
+          }
+        }
+        if (floorY < activeLevel.height + 150) {
+          const distPx = Math.max(0, floorY - player.y);
+          const fade = Math.max(0, 1 - distPx / 280);
+          dynamicObjects.contactShadow.visible = fade > 0.05;
+          dynamicObjects.contactShadow.position.set(targetX, toWY(floorY, activeLevel.height) + 0.028, 0);
+          const sc = (0.52 + 0.55 * fade) * (isRolling ? 0.85 : 1.0);
+          dynamicObjects.contactShadow.scale.set(sc, sc, 1);
+          dynamicObjects.contactShadow.material.opacity = 0.68 * fade;
+        } else {
+          dynamicObjects.contactShadow.visible = false;
         }
       }
     }
@@ -2896,14 +3271,44 @@ function animate(now) {
       dynamicObjects.burrowLight.intensity = 1.55 + Math.sin(t * 7.2) * 0.22;
     }
 
-    // Smooth responsive camera follow (pulls back slightly on portrait phones)
-    const camTargetX = toWX(player.x);
-    const camTargetY = toWY(player.y, activeLevel.height) + 2.3;
+    // Wind-swaying 3D foliage, drifting valley mist & tumbling meadow leaves
+    for (const f of dynamicObjects.foliage) {
+      f.mesh.rotation.z = Math.sin(t * 2.0 + f.phase) * f.amp + Math.sin(t * 4.3 + f.phase * 1.7) * (f.amp * 0.35);
+    }
+    for (const mr of dynamicObjects.mistRibbons) {
+      mr.mesh.position.x += dt * mr.speed;
+      mr.mesh.position.y = mr.baseY + Math.sin(t * 0.45 + mr.phase) * 0.25;
+      if (mr.mesh.position.x > activeLevel.width * SCALE + 10) mr.mesh.position.x = -10;
+    }
+    for (const lf of dynamicObjects.windLeaves) {
+      lf.mesh.position.x += dt * lf.vx;
+      lf.mesh.position.y += dt * lf.vy + Math.sin(t * 2.2 + lf.phase) * dt * 0.35;
+      lf.mesh.rotation.x += dt * lf.spin;
+      lf.mesh.rotation.z += dt * lf.spin * 0.7;
+      if (lf.mesh.position.x > activeLevel.width * SCALE + 8 || lf.mesh.position.y < -1) {
+        lf.mesh.position.x = -5;
+        lf.mesh.position.y = 5 + Math.random() * 9;
+      }
+    }
+
+    // Smooth cinematic camera with directional look-ahead, landing micro-settle & roll FOV kick
+    const lookTarget = player.facing * (Math.abs(player.vx) > 40 ? 1.45 : 0.65);
+    player.camLookX += (lookTarget - player.camLookX) * Math.min(1, dt * 3.5);
+    player.camShake *= Math.pow(0.002, dt);
+    const shakeY = player.camShake > 0.005 ? Math.sin(t * 48) * player.camShake : 0;
+
+    const camTargetX = toWX(player.x) + player.camLookX;
+    const camTargetY = toWY(player.y, activeLevel.height) + 2.3 + shakeY;
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     const desiredZ = aspect < 0.85 ? 21.5 : (aspect < 1.15 ? 18.5 : 16.5);
-    gameCamera.position.x += (camTargetX - gameCamera.position.x) * Math.min(1, dt * 6);
-    gameCamera.position.y += (camTargetY - gameCamera.position.y) * Math.min(1, dt * 5);
-    gameCamera.position.z += (desiredZ - gameCamera.position.z) * Math.min(1, dt * 5);
+    const desiredFov = player.rolling > 0 ? 47.2 : 44.0;
+    if (Math.abs(gameCamera.fov - desiredFov) > 0.05) {
+      gameCamera.fov += (desiredFov - gameCamera.fov) * Math.min(1, dt * 9);
+      gameCamera.updateProjectionMatrix();
+    }
+    gameCamera.position.x += (camTargetX - gameCamera.position.x) * Math.min(1, dt * 5.8);
+    gameCamera.position.y += (camTargetY - gameCamera.position.y) * Math.min(1, dt * 5.0);
+    gameCamera.position.z += (desiredZ - gameCamera.position.z) * Math.min(1, dt * 5.0);
     gameCamera.lookAt(gameCamera.position.x, gameCamera.position.y - 0.65, 0);
 
     uiSyncTimer += dt;
