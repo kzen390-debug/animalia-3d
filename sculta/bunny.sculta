@@ -1,0 +1,68 @@
+units("cm")
+
+# Clover Bunny — ivory meadow rabbit with tall sculpted ears
+body = sphere(14.5, segs=32, rings=20)
+  | scale(0.96, 0.95, 1.15)
+  | move(0, 0, 16.5)
+  | mat("bunny_ivory", color=(0.95, 0.93, 0.88), metallic=0.0, roughness=0.82)
+
+belly = sphere(11.0, segs=24, rings=16)
+  | scale(0.88, 0.72, 1.05)
+  | move(0, -5.8, 15.5)
+  | mat("bunny_white", color=(1.0, 0.99, 0.97), metallic=0.0, roughness=0.85)
+
+head = sphere(12.2, segs=32, rings=20)
+  | scale(1.02, 0.98, 0.96)
+  | move(0, -1.5, 33.5)
+  | mat("bunny_ivory", color=(0.95, 0.93, 0.88), metallic=0.0, roughness=0.82)
+
+ear_l = sphere(4.6, segs=20, rings=14)
+  | scale(0.75, 0.42, 3.2)
+  | rot(8, -14, 6)
+  | move(-5.8, 0.5, 53.0)
+  | mat("bunny_ivory", color=(0.95, 0.93, 0.88), metallic=0.0, roughness=0.82)
+
+ear_r = sphere(4.6, segs=20, rings=14)
+  | scale(0.75, 0.42, 3.2)
+  | rot(8, 18, -8)
+  | move(6.2, 0.5, 52.5)
+  | mat("bunny_ivory", color=(0.95, 0.93, 0.88), metallic=0.0, roughness=0.82)
+
+ear_in_l = sphere(2.8, segs=16, rings=10)
+  | scale(0.65, 0.30, 2.5)
+  | rot(8, -14, 6)
+  | move(-5.7, -1.0, 52.5)
+  | mat("clover_pink", color=(0.96, 0.66, 0.72), metallic=0.0, roughness=0.76)
+
+ear_in_r = sphere(2.8, segs=16, rings=10)
+  | scale(0.65, 0.30, 2.5)
+  | rot(8, 18, -8)
+  | move(6.1, -1.0, 52.0)
+  | mat("clover_pink", color=(0.96, 0.66, 0.72), metallic=0.0, roughness=0.76)
+
+eye_l = sphere(2.2, segs=16, rings=12)
+  | move(-5.0, -11.2, 35.5)
+  | mat("obsidian_eye", color=(0.06, 0.05, 0.06), metallic=0.1, roughness=0.12)
+
+eye_r = sphere(2.2, segs=16, rings=12)
+  | move(5.0, -11.2, 35.5)
+  | mat("obsidian_eye", color=(0.06, 0.05, 0.06), metallic=0.1, roughness=0.12)
+
+nose = sphere(1.8, segs=16, rings=10)
+  | scale(1.2, 0.8, 0.8)
+  | move(0, -13.5, 32.5)
+  | mat("clover_pink", color=(0.94, 0.50, 0.58), metallic=0.05, roughness=0.35)
+
+foot_l = sphere(5.5, segs=18, rings=12)
+  | scale(0.85, 1.55, 0.52)
+  | move(-7.2, -4.5, 3.0)
+  | mat("bunny_ivory", color=(0.93, 0.90, 0.84), metallic=0.0, roughness=0.80)
+
+foot_r = sphere(5.5, segs=18, rings=12)
+  | scale(0.85, 1.55, 0.52)
+  | move(7.2, -4.5, 3.0)
+  | mat("bunny_ivory", color=(0.93, 0.90, 0.84), metallic=0.0, roughness=0.80)
+
+tail = sphere(6.2, segs=20, rings=14)
+  | move(0, 14.5, 11.5)
+  | mat("bunny_white", color=(1.0, 0.99, 0.97), metallic=0.0, roughness=0.90)

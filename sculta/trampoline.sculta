@@ -1,0 +1,13 @@
+units("cm")
+
+base = cyl(24, 6, segs=32, z0=0)
+  | mat("plum_base", color=(0.34, 0.16, 0.48), metallic=0.1, roughness=0.65)
+
+coil = cyl(16, 8, segs=24, z0=6)
+  | mat("silver_coil", color=(0.76, 0.80, 0.86), metallic=0.85, roughness=0.25)
+
+pad = cyl(26, 7, segs=32, z0=14)
+  | mat("violet_bounce", color=(0.66, 0.30, 0.92), metallic=0.05, roughness=0.42)
+
+ring_top = cyl(18, 2, segs=32, z0=21)
+  | mat("lilac_ring", color=(0.86, 0.66, 1.0), metallic=0.0, roughness=0.48)

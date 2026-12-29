@@ -1,0 +1,16 @@
+units("cm")
+
+nut = revolve([
+  (0.0, 0), (3.5, 2.5), (9.5, 8.5), (12.8, 16.5), (13.2, 24.0), (11.5, 29.0), (0.0, 30.0)
+], segs=36)
+  | mat("golden_acorn", color=(0.96, 0.76, 0.22), metallic=0.78, roughness=0.22)
+
+cap = revolve([
+  (0.0, 26.5), (14.6, 26.5), (15.4, 29.5), (14.5, 34.0), (10.5, 38.5), (4.5, 40.5), (0.0, 41.0)
+], segs=36)
+  | mat("bronze_cap", color=(0.48, 0.28, 0.12), metallic=0.25, roughness=0.58)
+
+stem = cyl(2.0, 9.5, segs=18)
+  | rot(14, 0, 0)
+  | move(0, 1.0, 43.5)
+  | mat("wood_stem", color=(0.34, 0.20, 0.09), metallic=0.0, roughness=0.75)
