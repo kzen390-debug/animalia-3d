@@ -633,6 +633,8 @@ const dynamicObjects = {
   windLeaves: [],
   windLeavesIM: null,
   cloudsIM: null,
+  firefliesIM: null,
+  fireflies: [],
   pollenPoints: null,
   sunGlow: null,
   heroShadow: null,
@@ -916,6 +918,8 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.windLeaves = [];
   dynamicObjects.windLeavesIM = null;
   dynamicObjects.cloudsIM = null;
+  dynamicObjects.firefliesIM = null;
+  dynamicObjects.fireflies = [];
 
   // Shared rolling background meadow elevation: gentle sunlit hills right behind the platforms (y ~ -0.6 to +1.8)
   function sampleHillY(wx, wz) {
@@ -1464,6 +1468,44 @@ function buildMeadowBackdrop(level) {
   cloudsIM.instanceMatrix.needsUpdate = true;
   worldGroup.add(cloudsIM);
   dynamicObjects.cloudsIM = cloudsIM;
+
+  // v29: Instanced glowing meadow fireflies (1 draw call; emerges warmly at Sunset & Twilight)
+  const ffCount = isMobileViewport() ? 14 : 26;
+  const ffGeo = new THREE.SphereGeometry(0.065, 6, 6);
+  const ffMat = new THREE.MeshBasicMaterial({
+    color: '#fef08a',
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const firefliesIM = new THREE.InstancedMesh(ffGeo, ffMat, ffCount);
+  const _ffc = new THREE.Color();
+  for (let i = 0; i < ffCount; i++) {
+    const cx = 1.5 + hash2(i, 19, 101) * (worldW - 2.5);
+    const cy = 0.65 + hash2(i, 23, 103) * 5.2;
+    const cz = -2.2 + hash2(i, 29, 107) * 3.8;
+    _tmpObj3D.position.set(cx, cy, cz);
+    _tmpObj3D.rotation.set(0, 0, 0);
+    _tmpObj3D.scale.setScalar(1.0);
+    _tmpObj3D.updateMatrix();
+    firefliesIM.setMatrixAt(i, _tmpObj3D.matrix);
+    _ffc.set(i % 3 === 0 ? '#fde047' : '#bef264');
+    firefliesIM.setColorAt(i, _ffc);
+    dynamicObjects.fireflies.push({
+      cx, cy, cz,
+      ampX: 0.45 + hash2(i, 31, 109) * 0.85,
+      ampY: 0.28 + hash2(i, 37, 113) * 0.55,
+      speed: 0.65 + hash2(i, 41, 127) * 0.75,
+      phase: hash2(i, 43, 131) * 6.283
+    });
+  }
+  firefliesIM.instanceMatrix.needsUpdate = true;
+  if (firefliesIM.instanceColor) firefliesIM.instanceColor.needsUpdate = true;
+  const _initMood = (typeof shaderState !== 'undefined' && shaderState.skyMood) ? shaderState.skyMood : (shaderState.sunset ? 'sunset' : 'day');
+  firefliesIM.visible = (_initMood === 'sunset' || _initMood === 'twilight');
+  worldGroup.add(firefliesIM);
+  dynamicObjects.firefliesIM = firefliesIM;
 
   // v23: Instanced flittering meadow butterflies (1 draw call, zero texture overhead)
   const bFlyCount = isMobileViewport() ? 8 : 14;
@@ -3108,14 +3150,30 @@ function applyNodeGraphParams() {
 
   skyUniforms.uSunDir.value.set(sx, sy, -14).normalize();
 
+  const mood = shaderState.skyMood || (shaderState.sunset ? 'sunset' : 'day');
+  const isSunset = mood === 'sunset';
+  const isTwilight = mood === 'twilight';
+  shaderState.skyMood = mood;
+  shaderState.sunset = isSunset;
+
   for (const l of [gameLights, studioLights]) {
     l.sun.position.set(sx, sy, 14);
-    l.sun.color.set(shaderState.sunset ? '#fdba74' : '#fff5db');
-    l.rim.intensity = 0.28 + shaderState.rim * 1.45;
-    l.rim.color.set(shaderState.sunset ? '#f472b6' : '#7dd3fc');
+    l.sun.color.set(isTwilight ? '#93c5fd' : (isSunset ? '#fdba74' : '#fff5db'));
+    l.rim.intensity = (isTwilight ? 0.48 : 0.28) + shaderState.rim * 1.45;
+    l.rim.color.set(isTwilight ? '#a78bfa' : (isSunset ? '#f472b6' : '#7dd3fc'));
   }
 
-  if (shaderState.sunset) {
+  if (isTwilight) {
+    skyUniforms.uTopColor.value.set('#090f24');
+    skyUniforms.uMidColor.value.set('#1f2a5c');
+    skyUniforms.uBotColor.value.set('#48457a');
+    skyUniforms.uSunColor.value.set('#dbeafe');
+    for (const sm of skyDomeMaterials) sm.map = SKY_TEX_TWILIGHT;
+    gameScene.fog.color.set('#1e294a');
+    studioScene.fog.color.set('#273256');
+    charShaderUniforms.uSkyColor.value.set('#6378b5');
+    charShaderUniforms.uGroundColor.value.set('#283447');
+  } else if (isSunset) {
     skyUniforms.uTopColor.value.set('#1e2248');
     skyUniforms.uMidColor.value.set('#d97736');
     skyUniforms.uBotColor.value.set('#f6cba0');
@@ -3123,7 +3181,6 @@ function applyNodeGraphParams() {
     for (const sm of skyDomeMaterials) sm.map = SKY_TEX_SUNSET;
     gameScene.fog.color.set('#e6b898');
     studioScene.fog.color.set('#edd0ba');
-    // Sunset lighting handled by sky dome + cinema rig
   } else {
     skyUniforms.uTopColor.value.set('#2463a8');
     skyUniforms.uMidColor.value.set('#7cb8e4');
@@ -3132,7 +3189,6 @@ function applyNodeGraphParams() {
     for (const sm of skyDomeMaterials) sm.map = SKY_TEX_DAY;
     gameScene.fog.color.set('#c6dceb');
     studioScene.fog.color.set('#d6e5f0');
-    // Day lighting handled by sky dome + cinema rig
   }
   gameScene.fog.density = 0.002 + shaderState.fog * 0.022;
   studioScene.fog.density = 0.002 + shaderState.fog * 0.024;
@@ -3140,16 +3196,20 @@ function applyNodeGraphParams() {
   for (let i = 0; i < dynamicObjects.godRays.length; i++) {
     const ray = dynamicObjects.godRays[i];
     if (ray.material && ray.material.uniforms) {
-      ray.material.uniforms.uColor.value.set(shaderState.sunset ? '#fdba74' : '#fef08a');
-      ray.material.uniforms.uOpacity.value = 0.022 + shaderState.fog * 0.045;
+      ray.material.uniforms.uColor.value.set(isTwilight ? '#93c5fd' : (isSunset ? '#fdba74' : '#fef08a'));
+      ray.material.uniforms.uOpacity.value = (isTwilight ? 0.015 : 0.022) + shaderState.fog * 0.045;
     }
   }
   if (dynamicObjects.sunGlow && dynamicObjects.sunGlow.material) {
-    dynamicObjects.sunGlow.material.color.set(shaderState.sunset ? '#ffb36b' : '#fff3c4');
-    dynamicObjects.sunGlow.material.opacity = shaderState.sunset ? 0.34 : 0.22;
+    dynamicObjects.sunGlow.material.color.set(isTwilight ? '#bfdbfe' : (isSunset ? '#ffb36b' : '#fff3c4'));
+    dynamicObjects.sunGlow.material.opacity = isTwilight ? 0.20 : (isSunset ? 0.34 : 0.22);
   }
   if (dynamicObjects.pollenPoints && dynamicObjects.pollenPoints.material && dynamicObjects.pollenPoints.material.uniforms) {
-    dynamicObjects.pollenPoints.material.uniforms.uColor.value.set(shaderState.sunset ? '#ffd9a8' : '#fff4be');
+    dynamicObjects.pollenPoints.material.uniforms.uColor.value.set(isTwilight ? '#bae6fd' : (isSunset ? '#ffd9a8' : '#fff4be'));
+  }
+  if (dynamicObjects.firefliesIM) {
+    const pOn = localStorage.getItem('animalia_particles') !== '0';
+    dynamicObjects.firefliesIM.visible = pOn && (isSunset || isTwilight);
   }
 
   for (const root of [studioPivot, worldGroup]) {
@@ -3918,6 +3978,25 @@ function animate(now) {
       }
       cIM.instanceMatrix.needsUpdate = true;
     }
+
+    // v29: Animate instanced meadow fireflies when visible (Sunset / Twilight)
+    if (dynamicObjects.firefliesIM && dynamicObjects.firefliesIM.visible && dynamicObjects.fireflies.length > 0) {
+      const fIM = dynamicObjects.firefliesIM;
+      const isTw = shaderState.skyMood === 'twilight';
+      for (let i = 0; i < dynamicObjects.fireflies.length; i++) {
+        const ff = dynamicObjects.fireflies[i];
+        const ph = t * ff.speed + ff.phase;
+        const fx = ff.cx + Math.sin(ph) * ff.ampX;
+        const fy = ff.cy + Math.sin(ph * 1.7 + 0.8) * ff.ampY;
+        const pulse = (isTw ? 0.65 : 0.42) + Math.pow(0.5 + 0.5 * Math.sin(t * 3.1 + ff.phase * 2.0), 2.0) * (isTw ? 0.95 : 0.55);
+        _tmpObj3D.position.set(fx, fy, ff.cz);
+        _tmpObj3D.rotation.set(0, 0, 0);
+        _tmpObj3D.scale.setScalar(pulse);
+        _tmpObj3D.updateMatrix();
+        fIM.setMatrixAt(i, _tmpObj3D.matrix);
+      }
+      fIM.instanceMatrix.needsUpdate = true;
+    }
     for (let i = 0; i < dynamicObjects.godRays.length; i++) {
       const r = dynamicObjects.godRays[i];
       r.rotation.z = -0.34 + Math.sin(t * 0.45 + i) * 0.035;
@@ -4178,6 +4257,10 @@ window.onload = async () => {
     if (typeof dynamicObjects !== 'undefined') {
       if (dynamicObjects.pollenPoints) dynamicObjects.pollenPoints.visible = particlesOn;
       if (dynamicObjects.butterfliesIM) dynamicObjects.butterfliesIM.visible = particlesOn;
+      if (dynamicObjects.firefliesIM) {
+        const m = (typeof shaderState !== 'undefined' && shaderState.skyMood) || 'day';
+        dynamicObjects.firefliesIM.visible = particlesOn && (m === 'sunset' || m === 'twilight');
+      }
     }
     if (optParticles) {
       optParticles.classList.toggle('active', particlesOn);
@@ -4193,9 +4276,10 @@ window.onload = async () => {
       if (st) st.textContent = sfxMuted ? 'Off' : 'On';
     }
     if (optSky && typeof shaderState !== 'undefined') {
-      optSky.classList.toggle('active', !!shaderState.sunset);
+      const m = shaderState.skyMood || (shaderState.sunset ? 'sunset' : 'day');
+      optSky.classList.toggle('active', m !== 'day');
       const st = optSky.querySelector('.menu-t-state');
-      if (st) st.textContent = shaderState.sunset ? 'Sunset' : 'Day';
+      if (st) st.textContent = m === 'twilight' ? 'Twilight' : (m === 'sunset' ? 'Sunset' : 'Day');
     }
     if (optShaman && typeof shamanMode !== 'undefined') {
       optShaman.classList.toggle('active', !!shamanMode);
@@ -4238,8 +4322,15 @@ window.onload = async () => {
   });
 
   if (optSky) optSky.addEventListener('click', () => {
-    const sunsetBtn = document.getElementById('btn-sunset');
-    if (sunsetBtn) sunsetBtn.click();
+    const moods = ['day', 'sunset', 'twilight'];
+    const cur = (typeof shaderState !== 'undefined' && shaderState.skyMood) || 'day';
+    const next = moods[(moods.indexOf(cur) + 1) % moods.length];
+    if (typeof shaderState !== 'undefined') {
+      shaderState.skyMood = next;
+      shaderState.sunset = (next === 'sunset');
+      localStorage.setItem('animalia_sky_mood', next);
+      applyNodeGraphParams();
+    }
     syncMenuState();
   });
 
