@@ -1,0 +1,131 @@
+name: Build Animalia 3D Android Release APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'index.html'
+      - 'css/**'
+      - 'js/**'
+      - 'assets/**'
+      - 'resources/**'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Prepare www web bundle
+        run: npm run prepare:www
+
+      - name: Install CapacitorJS & sync Android
+        run: |
+          npm install --no-audit --no-fund
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Generate Android Launcher Icons
+        run: npx capacitor-assets generate --android || true
+
+      - name: Set versionName & versionCode in Gradle
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          CODE=$(node -p "const p=require('./package.json').version.split('.'); p[2] || 1")
+          sed -i "s/versionCode [0-9]\+/versionCode ${CODE}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${VER}\"/" android/app/build.gradle
+
+      - name: Configure Release Keystore & Sign Release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            STORE_PW="$KEYSTORE_PASSWORD"
+            ALIAS="$KEY_ALIAS"
+            KEY_PW="$KEY_PASSWORD"
+          else
+            keytool -genkeypair -v -keystore android/app/release.jks \
+              -alias animalia3d -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass animalia3d2026 -keypass animalia3d2026 \
+              -dname "CN=Animalia 3D, OU=Studio, O=Animalia3D, L=Cebu, S=Cebu, C=PH"
+            STORE_PW="animalia3d2026"
+            ALIAS="animalia3d"
+            KEY_PW="animalia3d2026"
+          fi
+          cat >> android/app/build.gradle <<EOF
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file('release.jks')
+                      storePassword '${STORE_PW}'
+                      keyAlias '${ALIAS}'
+                      keyPassword '${KEY_PW}'
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                      shrinkResources false
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Signed Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare Release Artifact
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Animalia3D-release.apk
+          ls -lh Animalia3D-release.apk
+
+      - name: Upload APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Animalia3D-release-apk
+          path: Animalia3D-release.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.24
+          name: Animalia 3D v1.0.24
+          body: |
+            ## Animalia 3D v1.0.24 — Android Release APK
+
+            - **Cloudflare In-App Updater**: Checks `https://animalia-3d-updater.kaelbuilds-apps.workers.dev/version` automatically on launch and via **Menu → Check Updates**.
+            - **All-Surface Cliff Platforms**: Sculpted cliff edges, deep grounding, overhanging caps, ice shards, chocolate drips, and wood cross-beams.
+            - **Detailed Props & Atmosphere**: Braided meadow vine/rope, layered jump markers, timber farm plots, crisp golden pollen motes, ground contact shadows, butterflies & horizon birds.
+            - **Game Menu & Graphics Resolution**: Live resolution scaling (`Low`, `Med`, `High`, `Ultra`), Particles, Sound FX, Sky Mood, Shaman Assist, and quick Stage Jump.
+          files: Animalia3D-release.apk
+          make_latest: "true"
