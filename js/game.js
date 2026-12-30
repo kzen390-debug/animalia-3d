@@ -402,6 +402,7 @@ function enhanceScultaModel(root, modelId = '') {
           child.material = new THREE.MeshBasicMaterial({ color: 0x160f14 });
         } else if (isSclera) {
           child.material = new THREE.MeshBasicMaterial({ color: 0xfdfcf9 });
+          shellQueue.push({ parent: child, thickness: 0.0044, ink: '#1d110c' });
         } else if (isIris) {
           child.material = createToon25DMaterial(baseCol, { rim: 0.12, spec: 0.18 });
         } else if (isSparkle) {
@@ -2080,16 +2081,18 @@ function animate(now) {
       const absVx = Math.abs(player.vx);
       const speedRatio = Math.min(1.25, absVx / 315);
       const isRolling = player.rolling > 0;
-      const isMoving = player.grounded && !isRolling && speedRatio > 0.04;
+      const moveInput = !!(keys.left || keys.right);
+      const isMoving = player.grounded && !isRolling && (speedRatio > 0.03 || moveInput);
       const isSkidding = player.grounded && !isRolling && ((keys.left && player.vx > 80) || (keys.right && player.vx < -80));
 
-      // Velocity-coupled natural stride cadence (wrapped cleanly so stopping NEVER rewinds legs backward!)
+      // True ground-locked stride cadence (eliminates ice-skating/sliding & triggers on frame 1 of input!)
       if (isMoving) {
         const prevSin = Math.sin(player.runPhase);
-        player.runPhase = (player.runPhase + absVx * dt * 0.037) % (Math.PI * 2);
+        const effectiveSpeed = Math.max(absVx, moveInput ? 150 : 0);
+        player.runPhase = (player.runPhase + effectiveSpeed * dt * 0.064) % (Math.PI * 2);
         const curSin = Math.sin(player.runPhase);
-        if (speedRatio > 0.42 && ((prevSin < 0 && curSin >= 0) || (prevSin > 0 && curSin <= 0))) {
-          spawnBurst(targetX, targetY + 0.03, 0xe7e5e4, 1, 0.85);
+        if (speedRatio > 0.35 && ((prevSin < 0 && curSin >= 0) || (prevSin > 0 && curSin <= 0))) {
+          spawnBurst(targetX, targetY + 0.03, 0xe7e5e4, 1, 0.90);
         }
       }
       if (isSkidding && Math.random() < Math.min(0.45, dt * 22)) {
@@ -2121,9 +2124,9 @@ function animate(now) {
       const runBounceGround = isMoving ? Math.max(0, -Math.cos(player.runPhase * 2)) * 0.028 * speedRatio : 0;
       rig.position.set(targetX, targetY + runBounceGround, 0);
 
-      // Facing yaw (smooth 3/4 profile in normal play, aligned forward during roll)
-      const targetYaw = player.facing > 0 ? (isRolling ? Math.PI * 0.49 : Math.PI * 0.42) : (isRolling ? -Math.PI * 0.49 : -Math.PI * 0.42);
-      rig.rotation.y += (targetYaw - rig.rotation.y) * (1 - Math.exp(-(isRolling ? 22 : 14) * dt));
+      // Facing yaw (expressive 3/4 hero profile so 2.5D eyes & face always read clearly, razor-sharp turnaround)
+      const targetYaw = player.facing > 0 ? (isRolling ? Math.PI * 0.48 : Math.PI * 0.33) : (isRolling ? -Math.PI * 0.48 : -Math.PI * 0.33);
+      rig.rotation.y += (targetYaw - rig.rotation.y) * (1 - Math.exp(-(isRolling ? 28 : 26) * dt));
 
       // Center-of-mass pivot (rollPivot): dedicated to somersault roll, air arc, & wall/vine tilt (no double-pitching spine!)
       if (isRolling) {
@@ -2182,11 +2185,12 @@ function animate(now) {
         return nextCur;
       };
 
-      const wBlend = 1 - Math.exp(-13 * dt);
-      A.runW += ((isMoving ? Math.min(1, speedRatio) : 0) - A.runW) * wBlend;
-      A.airW += ((!player.grounded && !isRolling ? 1 : 0) - A.airW) * wBlend;
-      A.rollW += ((isRolling ? 1 : 0) - A.rollW) * (1 - Math.exp(-18 * dt));
-      A.skidW += ((isSkidding ? 1 : 0) - A.skidW) * wBlend;
+      const runTarget = isMoving ? Math.min(1.08, Math.max(moveInput ? 0.55 : 0, speedRatio * 1.05)) : 0;
+      const runRate = runTarget > A.runW ? 34 : 20;
+      A.runW += (runTarget - A.runW) * (1 - Math.exp(-runRate * dt));
+      A.airW += ((!player.grounded && !isRolling ? 1 : 0) - A.airW) * (1 - Math.exp(-36 * dt));
+      A.rollW += ((isRolling ? 1 : 0) - A.rollW) * (1 - Math.exp(-28 * dt));
+      A.skidW += ((isSkidding ? 1 : 0) - A.skidW) * (1 - Math.exp(-24 * dt));
       // Soft knee/pelvis landing absorption driven by squash compression
       const squashCompression = Math.max(0, 1 - player.squashY);
       A.landCushion += (Math.min(1, squashCompression * 3.8) - A.landCushion) * (1 - Math.exp(-16 * dt));
@@ -2217,9 +2221,9 @@ function animate(now) {
       const sinElbR  = Math.sin(pR - 0.35);
 
       // 1. Pelvis: true Contact->Down->Passing->Up vertical bounce (drops sharpest right after contact!) + turn banking
-      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.052 * A.runW - A.landCushion * 0.09 + Math.sin(t * 2.4) * 0.012 * idleW, 24);
-      const pelvX = springJ('pelvX', A.runW * 0.18 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
-      const pelvY = springJ('pelvY', -sinP * 0.16 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 20);
+      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW - A.landCushion * 0.09 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
+      const pelvX = springJ('pelvX', A.runW * 0.22 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
+      const pelvY = springJ('pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
       const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
       if (J.pelvis) {
         J.pelvis.rotation.set(pelvX, pelvY, pelvZ);
@@ -2229,7 +2233,7 @@ function animate(now) {
       // 2. Chest: overlapping counter-twist (lags pelvis by 0.28 rad), rhythmic breathing, & proud jump arch
       const breath = Math.sin(t * 2.4) * 0.042 * idleW;
       const chestX = springJ('chestX', breath + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
-      const chestY = springJ('chestY',  sinChest * 0.24 * A.runW + Math.sin(t * 0.85) * 0.055 * idleW, 20);
+      const chestY = springJ('chestY',  sinChest * 0.26 * A.runW + Math.sin(t * 0.85) * 0.055 * idleW, 36);
       const chestZ = springJ('chestZ', -sinChest * 0.065 * A.runW + turnBank * 0.35 - Math.sin(t * 1.15) * 0.022 * idleW, 19);
       if (J.chest) J.chest.rotation.set(chestX, chestY, chestZ);
 
@@ -2264,50 +2268,46 @@ function animate(now) {
         J.scarfR.rotation.y = springJ('scarfRY', turnBank * 1.1 - scarfFlutterR * 0.6, 14);
       }
 
-      // 7–10. 2-Bone Arms with Overlapping Elbow Whip (elbows lag shoulders by 0.35 rad for fluid cartoon inertia!)
-      const shLT =  hipDriveL * 0.86 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      const shRT =  hipDriveR * 0.86 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
-      const armOut = springJ('armOut', 0.18 * idleW + 0.18 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW, 18);
-      const shL = springJ('shL', shLT, 22);
-      const shR = springJ('shR', shRT, 22);
-      const elLT = -(0.52 * idleW + (0.62 + Math.max(0, -sinElbL) * 0.76) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
-      const elRT = -(0.52 * idleW + (0.62 + Math.max(0, -sinElbR) * 0.76) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
-      const elL = springJ('elL', elLT, 23);
-      const elR = springJ('elR', elRT, 23);
+      // 7–10. 2-Bone Arms: Snappy Zero-Lag Drive with Overlapping Elbow Whip
+      const shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      const shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      const armOut = springJ('armOut', 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW, 30);
+      const shL = springJ('shL', shLT, 50);
+      const shR = springJ('shR', shRT, 50);
+      const elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
+      const elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
+      const elL = springJ('elL', elLT, 52);
+      const elR = springJ('elR', elRT, 52);
       if (J.shoulderL) { J.shoulderL.rotation.x = shL; J.shoulderL.rotation.z = armOut; }
       if (J.shoulderR) { J.shoulderR.rotation.x = shR; J.shoulderR.rotation.z = -armOut; }
       if (J.elbowL) J.elbowL.rotation.x = elL;
       if (J.elbowR) J.elbowR.rotation.x = elR;
 
-      // 11–14. 2-Bone Legs: Shaped Contact->Down->Passing->Up Gait (sharp swing-knee lift + straight push-off!)
-      const hipLT = -hipDriveL * 0.96 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
-      const hipRT = -hipDriveR * 0.96 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
-      const hipL = springJ('hipL', hipLT, 23);
-      const hipR = springJ('hipR', hipRT, 23);
+      // 11–14. 2-Bone Legs: Ground-Locked Snappy Stride (zero-delay omega=54, full reach, crisp push-off!)
+      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const hipL = springJ('hipL', hipLT, 54);
+      const hipR = springJ('hipR', hipRT, 54);
 
       // Shaped knee curve: crisp high bend on passing swing (cos > 0), soft shock-absorb on down-contact, straight on push-off!
       const kneeShape = (p) => {
         const c = Math.cos(p), s = Math.sin(p);
-        const swingLift = Math.pow(Math.max(0, c), 0.82) * 1.42;
-        const downAbsorb = Math.max(0, -c) * Math.max(0, s) * 0.38;
+        const swingLift = Math.pow(Math.max(0, c), 0.78) * 1.52;
+        const downAbsorb = Math.max(0, -c) * Math.max(0, s) * 0.34;
         return swingLift + downAbsorb;
       };
-      const kneeLT = 0.12 * idleW + (0.05 + kneeShape(pL)) * A.runW + (1.35 * riseW + 0.78 * apexW + 0.52 * fallW) + 1.25 * A.rollW + 0.28 * A.skidW + 1.15 * A.landCushion;
-      const kneeRT = 0.12 * idleW + (0.05 + kneeShape(pR)) * A.runW + (0.36 * riseW + 0.58 * apexW + 0.42 * fallW) + 1.25 * A.rollW + 0.48 * A.skidW + 1.15 * A.landCushion;
-      const kneeL = springJ('kneeL', kneeLT, 24);
-      const kneeR = springJ('kneeR', kneeRT, 24);
+      const kneeLT = 0.10 * idleW + (0.04 + kneeShape(pL)) * A.runW + (1.35 * riseW + 0.78 * apexW + 0.52 * fallW) + 1.25 * A.rollW + 0.28 * A.skidW + 1.15 * A.landCushion;
+      const kneeRT = 0.10 * idleW + (0.04 + kneeShape(pR)) * A.runW + (0.36 * riseW + 0.58 * apexW + 0.42 * fallW) + 1.25 * A.rollW + 0.48 * A.skidW + 1.15 * A.landCushion;
+      const kneeL = springJ('kneeL', kneeLT, 56);
+      const kneeR = springJ('kneeR', kneeRT, 56);
       if (J.hipL) J.hipL.rotation.x = hipL;
       if (J.hipR) J.hipR.rotation.x = hipR;
       if (J.kneeL) J.kneeL.rotation.x = kneeL;
       if (J.kneeR) J.kneeR.rotation.x = kneeR;
 
-      // Natural Synchronized Pixar Eye Blink (sclera + iris + pupil + sparkle)
-      for (const eyeName of ['sclera_l', 'sclera_r', 'iris_l', 'iris_r', 'eye_l', 'eye_r', 'sparkle_l', 'sparkle_r']) {
-        if (parts[eyeName] && parts[eyeName].userData.baseScale) {
-          const bs = parts[eyeName].userData.baseScale;
-          parts[eyeName].scale.set(bs.x, bs.y * eyeOpenY, bs.z);
-        }
-      }
+      // Natural Synchronized 2.5D Eye Blink (scales centered eyeL/eyeR pivots in place — zero scale drift!)
+      if (J.eyeL) J.eyeL.scale.set(1, eyeOpenY, 1);
+      if (J.eyeR) J.eyeR.scale.set(1, eyeOpenY, 1);
 
       // 15. Tail: rhythmic wag & mid-air counterbalance
       const wagFreq = 3.8 + A.runW * 9.5 + A.rollW * 12;
