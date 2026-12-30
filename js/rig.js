@@ -129,6 +129,15 @@ function mountPlayerHero() {
       };
       joints.earL = earPivot('ear_l', 'ear_in_l');
       joints.earR = earPivot('ear_r', 'ear_in_r');
+      const eyePivot = (side) => {
+        const ref = parts['sclera_' + side] || parts['eye_' + side];
+        if (!ref) return null;
+        const eb = boxInParent(joints.head, ref);
+        const ep = new THREE.Vector3((eb.min.x + eb.max.x) * 0.5, (eb.min.y + eb.max.y) * 0.5, (eb.min.z + eb.max.z) * 0.5);
+        return makeJoint(joints.head, ep, ['sclera_' + side, 'iris_' + side, 'eye_' + side, 'sparkle_' + side]);
+      };
+      joints.eyeL = eyePivot('l');
+      joints.eyeR = eyePivot('r');
     }
   }
 
