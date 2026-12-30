@@ -1,3 +1,72 @@
+'use strict';
+
+// =========================================================================
+// 0. CORE WEBGL RENDERER & SCENES (Initialized before procedural textures & lights)
+// =========================================================================
+const isMobileViewport = () => window.innerWidth <= 780;
+const _isMobInit = isMobileViewport();
+
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, _isMobInit ? 1.5 : 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+
+const gameScene = new THREE.Scene();
+gameScene.fog = new THREE.FogExp2('#c6dceb', 0.0135);
+const studioScene = new THREE.Scene();
+studioScene.fog = new THREE.FogExp2('#d6e5f0', 0.014);
+
+// =========================================================================
+// 3B. PROCEDURAL NOISE PBR TEXTURE & BUMP GENERATOR (FBM + VORONOI)
+// =========================================================================
+function hash2(x, y, seed) {
+  let n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+function smoothNoise(x, y, seed, period) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const x0 = ((xi % period) + period) % period;
+  const y0 = ((yi % period) + period) % period;
+  const x1 = (x0 + 1) % period;
+  const y1 = (y0 + 1) % period;
+  const a = hash2(x0, y0, seed), b = hash2(x1, y0, seed);
+  const c = hash2(x0, y1, seed), d = hash2(x1, y1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm2D(u, v, freq, octaves, seed) {
+  let val = 0, amp = 0.5, f = freq, norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    val += amp * smoothNoise(u * f, v * f, seed + o * 19.3, Math.max(2, Math.round(f)));
+    norm += amp;
+    amp *= 0.5;
+    f *= 2;
+  }
+  return val / norm;
+}
+function voronoi2D(u, v, cells, seed) {
+  const gx = u * cells, gy = v * cells;
+  const ix = Math.floor(gx), iy = Math.floor(gy);
+  let minD = 9;
+  for (let ox = -1; ox <= 1; ox++) {
+    for (let oy = -1; oy <= 1; oy++) {
+      const cx = ((ix + ox) % cells + cells) % cells;
+      const cy = ((iy + oy) % cells + cells) % cells;
+      const px = ix + ox + hash2(cx, cy, seed);
+      const py = iy + oy + hash2(cx, cy, seed + 31.7);
+      const d = Math.hypot(gx - px, gy - py);
+      if (d < minD) minD = d;
+    }
+  }
+  return Math.min(1, minD);
+}
+
+
 function makePBRTextureSet(kind, size = 192, normalStrength = 2.6) {
   const cCol = document.createElement('canvas');
   const cNorm = document.createElement('canvas');
