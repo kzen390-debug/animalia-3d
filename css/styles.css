@@ -1248,3 +1248,45 @@
   .task-list { font-size: 10px !important; gap: 2px !important; line-height: 1.25 !important; }
   .level-strip { top: 52px !important; }
 }
+
+/* Cloudflare In-App Updater row inside Game Menu */
+.menu-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 13px;
+  background: rgba(20, 32, 24, 0.05);
+  border: 1px solid rgba(26, 35, 28, 0.08);
+}
+.menu-update-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.menu-update-status {
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu-update-btn {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(21, 128, 61, 0.25);
+  background: #ffffff;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 2px 0 rgba(21, 128, 61, 0.16);
+}
+.menu-update-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 rgba(21, 128, 61, 0.16);
+}
