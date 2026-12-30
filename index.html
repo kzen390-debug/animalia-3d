@@ -198,9 +198,35 @@
       </div>
     </div>
 
+    <div class="menu-section menu-update-row">
+      <div class="menu-update-info">
+        <span id="menu-version-badge" class="menu-badge">v1.0.24</span>
+        <span id="menu-update-status" class="menu-update-status">Cloudflare Updater Ready</span>
+      </div>
+      <button id="btn-menu-check-update" class="menu-update-btn" type="button">Check Updates</button>
+    </div>
+
     <div class="menu-footer-row">
       <button id="btn-menu-restart" class="icon-btn menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Restart</button>
       <button id="btn-menu-resume" class="btn-primary menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg> Resume</button>
+    </div>
+  </div>
+</div>
+
+<!-- Cloudflare In-App Update Modal -->
+<div id="update-modal" class="game-menu-modal" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+  <div class="game-menu-card">
+    <div class="menu-header">
+      <div class="menu-title-wrap">
+        <span class="menu-kicker">Cloudflare App Update</span>
+        <h2 id="update-modal-title">Update Available</h2>
+      </div>
+      <span id="update-version-text" class="menu-badge">v1.0.24 → v1.0.25</span>
+    </div>
+    <p id="update-notes-text" style="font-size:13px;line-height:1.45;color:#374151;margin:0 0 14px;">A new version of Animalia 3D is ready to download and install.</p>
+    <div class="menu-footer-row">
+      <button id="btn-update-later" class="icon-btn menu-action-btn" type="button">Later</button>
+      <button id="btn-update-download" class="btn-primary menu-action-btn" type="button">Update Now</button>
     </div>
   </div>
 </div>
@@ -228,5 +254,6 @@
   <script src="./js/shaders.js"></script>
   <script src="./js/rig.js"></script>
   <script src="./js/game.js"></script>
+  <script src="./js/updater.js"></script>
 </body>
 </html>
