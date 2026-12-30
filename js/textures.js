@@ -91,28 +91,35 @@ function makePBRTextureSet(kind, size = 192, normalStrength = 2.6) {
       let r = 128, g = 128, b = 128, h = 0.5, rough = 0.78;
 
       if (kind === 'grass') {
-        const macro = fbm2D(u, v, 4, 4, 11);
-        const patch = fbm2D(u, v, 9, 3, 17);
-        const fine = fbm2D(u, v, 28, 3, 23);
-        const clover = Math.max(0, patch - 0.60) * 1.3;
-        const dryTip = Math.max(0, fine - 0.68) * 1.1;
-        h = macro * 0.35 + patch * 0.25 + fine * 0.40;
-        r = 62 + macro * 30 + dryTip * 46 + clover * 12;
-        g = 104 + macro * 36 + fine * 26 + clover * 22 + dryTip * 20;
-        b = 42 + macro * 16 + fine * 10;
-        rough = 0.88 - dryTip * 0.10;
+        // Domain-warped organic sunlit meadow turf (varied clover & moss patches, zero grid!)
+        const wx = fbm2D(u + 0.19, v + 0.43, 3, 3, 13) * 0.24;
+        const wy = fbm2D(u + 0.61, v + 0.29, 3, 3, 17) * 0.24;
+        const macro = fbm2D(u + wx, v + wy, 3, 4, 11);
+        const blades = fbm2D(u * 2.0 - wy * 0.4, v * 1.1 + wx * 0.4, 9, 3, 23);
+        const patch = fbm2D(u + wy * 0.5, v - wx * 0.5, 5, 3, 37);
+        h = macro * 0.48 + blades * 0.36 + patch * 0.16;
+        r = 70 + macro * 46 + blades * 22 + (patch - 0.5) * 18;
+        g = 144 + macro * 48 + blades * 26 + (patch - 0.5) * 20;
+        b = 44 + macro * 24 + blades * 12;
+        rough = 0.86 - blades * 0.14;
       } else if (kind === 'dirt') {
-        // Seamless multi-scale photographic loamy earth + smooth river pebbles (zero horizontal tile seams!)
-        const loam = fbm2D(u, v, 5, 4, 41);
-        const clod = fbm2D(u, v, 12, 3, 47);
-        const fine = fbm2D(u, v, 28, 3, 59);
-        const pebble = voronoi2D(u, v, 11, 53);
-        const isStone = pebble < 0.18 ? (0.18 - pebble) / 0.18 : 0;
-        h = loam * 0.36 + clod * 0.26 + fine * 0.20 + isStone * 0.18;
-        r = 86 + loam * 28 + clod * 16 + fine * 12 + isStone * 42;
-        g = 62 + loam * 20 + clod * 12 + fine * 9 + isStone * 38;
-        b = 42 + loam * 14 + clod * 8 + fine * 7 + isStone * 34;
-        rough = isStone > 0.2 ? 0.66 : 0.94 - fine * 0.06;
+        // Domain-warped organic loam & irregular clay/stone strata (zero repetitive grid pattern!)
+        const wx = fbm2D(u + 0.31, v + 0.17, 3, 3, 53) * 0.28;
+        const wy = fbm2D(u + 0.73, v + 0.59, 3, 3, 57) * 0.28;
+        const macro = fbm2D(u + wx, v + wy, 3, 4, 51);
+        const loam = fbm2D(u * 1.4 - wy * 0.5, v * 1.4 + wx * 0.5, 6, 3, 67);
+        const fine = fbm2D(u, v, 13, 2, 71);
+        const strata = Math.sin((v * 2.5 + macro * 1.65 + wx * 2.0) * Math.PI * 2) * 0.5 + 0.5;
+        // Sparse organic pebbles (only where both voronoi & macro noise agree -> irregular clusters!)
+        const vor = 1 - voronoi2D(u + wx * 0.4, v + wy * 0.4, 7, 61);
+        const pebble = (vor > 0.80 && loam > 0.52) ? (vor - 0.80) * 5.0 : 0;
+        const rootVein = Math.max(0, 1 - Math.abs(fbm2D(u + wx, v * 1.3, 5, 3, 79) - 0.5) * 18) * (1 - v * 0.5);
+        h = macro * 0.48 + loam * 0.28 + fine * 0.14 + pebble * 0.22;
+        const shade = 0.84 + macro * 0.26 + (strata - 0.5) * 0.14 + (fine - 0.5) * 0.10;
+        r = (116 + loam * 30 - rootVein * 28) * shade + pebble * 36;
+        g = (80 + loam * 20 - rootVein * 22) * shade + pebble * 32;
+        b = (50 + loam * 12 - rootVein * 14) * shade + pebble * 26;
+        rough = pebble > 0.2 ? 0.82 : 0.95 - loam * 0.06;
       } else if (kind === 'wood') {
         // Natural straight-grained cedar/oak planks with subtle fiber lines and clean plank bevels
         const plankIdx = Math.floor(v * 4);
