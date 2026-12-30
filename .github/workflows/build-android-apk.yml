@@ -52,7 +52,8 @@ jobs:
 
       - name: Generate Android Launcher Icons (Hamster Icon)
         run: |
-          npx capacitor-assets generate --android || true
+          npx capacitor-assets generate --android --assetPath resources || true
+          python3 -m pip install -q pillow || pip3 install -q --break-system-packages pillow
           python3 - << 'PYEOF'
           import os
           from PIL import Image
