@@ -143,6 +143,7 @@ const LEVELS = {
     vines: [{ x: 320, y: 120, length: 165 }],
     acorn: { x: 2020, y: 361 },
     hole: { x: 140, y: 390 },
+    checkpoints: [{ x: 1350, y: 390 }],
     jumpTargets: [],
     farmPlots: []
   },
@@ -173,6 +174,24 @@ const LEVELS = {
     farmPlots: [
       { x: 620, y: 390 }, { x: 745, y: 390 }, { x: 870, y: 390 }, { x: 995, y: 390 }, { x: 1120, y: 390 }
     ]
+  },
+  'stage-05': {
+    id: 'stage-05', name: 'Stage 05', theme: 'Cliffside Crossing',
+    width: 2400, height: 540, spawn: { x: 290, y: 390 },
+    platforms: [
+      { id: 'start-cliff', x: 0, y: 390, w: 520, h: 150, kind: 'grass' },
+      { id: 'ice-isle', x: 700, y: 390, w: 340, h: 150, kind: 'ice' },
+      { id: 'ravine-spring', x: 1040, y: 390, w: 110, h: 150, kind: 'spring' },
+      { id: 'sky-bridge', x: 1240, y: 270, w: 340, h: 42, kind: 'wood' },
+      { id: 'choco-ledge', x: 1680, y: 340, w: 280, h: 150, kind: 'chocolate' },
+      { id: 'summit-cliff', x: 2040, y: 300, w: 340, h: 160, kind: 'grass' }
+    ],
+    vines: [{ x: 610, y: 120, length: 165 }],
+    checkpoints: [{ x: 1350, y: 270 }],
+    acorn: { x: 2210, y: 271 },
+    hole: { x: 170, y: 390 },
+    jumpTargets: [],
+    farmPlots: []
   },
   'home': {
     id: 'home', name: 'Home', theme: 'My Meadow Sandbox',
@@ -245,7 +264,12 @@ const SFX = {
   win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.22, 'triangle', f * 1.02, 0.16), i * 85)),
   shaman: () => playTone(440, 0.2, 'sine', 660, 0.14),
   emote: () => playTone(520, 0.11, 'sine', 720, 0.12),
-  plant: () => playTone(340, 0.15, 'triangle', 520, 0.14)
+  plant: () => playTone(340, 0.15, 'triangle', 520, 0.14),
+  checkpoint: () => {
+    playTone(523.25, 0.13, 'triangle', 659.25, 0.16);
+    setTimeout(() => playTone(659.25, 0.14, 'triangle', 783.99, 0.15), 75);
+    setTimeout(() => playTone(783.99, 0.22, 'sine', 1046.5, 0.15), 150);
+  }
 };
 
 // ===== v21: Inline SVG Badges, Par Times, Records, Combo & Pooled Floating Popups =====
@@ -258,6 +282,7 @@ const LEVEL_PAR_TIMES = {
   'tutorial-02': [22, 36],
   'tutorial-03': [16, 28],
   'tutorial-04': [12, 22],
+  'stage-05':    [24, 38],
   'home':        [25, 45]
 };
 const RECORDS_KEY = 'animalia3d_v21_records';
@@ -615,6 +640,7 @@ const dynamicObjects = {
   birdsIM: null,
   birds: [],
   trampolines: [],
+  checkpoints: [],
   acornLight: null,
   burrowLight: null,
   floatingEmote: null,
@@ -1954,6 +1980,7 @@ function clearWorld() {
   dynamicObjects.farmPlots = [];
   dynamicObjects.shamanMeshes = [];
   dynamicObjects.trampolines = [];
+  dynamicObjects.checkpoints = [];
   dynamicObjects.vineMesh = null;
   dynamicObjects.acornMesh = null;
   dynamicObjects.burrowMesh = null;
@@ -2007,12 +2034,78 @@ function loadLevel(levelId) {
     hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
-    usedVine: false, wallJumped: false, plantedCount: 0, levelComplete: false
+    usedVine: false, wallJumped: false, plantedCount: 0, levelComplete: false,
+    checkpoint: null, checkpointLit: false
   });
 
   // Build 3D Platforms
   for (const p of activeLevel.platforms) {
     worldGroup.add(createPlatformMesh(p, activeLevel.height));
+  }
+
+  // v27: Build Handcrafted 3D Meadow Lantern Checkpoint Posts
+  for (const cp of (activeLevel.checkpoints || [])) {
+    const cpGroup = new THREE.Group();
+    const postMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85, metalness: 0.05 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#cbd5e1', emissive: '#64748b', emissiveIntensity: 0.22,
+      roughness: 0.25, metalness: 0.1
+    });
+
+    const baseStone = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.16, 8), ironMat);
+    baseStone.position.y = 0.08;
+    cpGroup.add(baseStone);
+
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 1.85, 8), postMat);
+    post.position.y = 0.98;
+    cpGroup.add(post);
+
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.075, 0.075), postMat);
+    arm.position.set(0.24, 1.82, 0);
+    cpGroup.add(arm);
+
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.055), postMat);
+    brace.position.set(0.14, 1.66, 0);
+    brace.rotation.z = 0.78;
+    cpGroup.add(brace);
+
+    const lanternPivot = new THREE.Group();
+    lanternPivot.position.set(0.46, 1.78, 0);
+
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 6), ironMat);
+    chain.position.y = -0.09;
+    lanternPivot.add(chain);
+
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.14, 6), ironMat);
+    cap.position.y = -0.22;
+    lanternPivot.add(cap);
+
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.30, 6), glassMat);
+    glass.position.y = -0.42;
+    lanternPivot.add(glass);
+
+    const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.07, 6), ironMat);
+    bottom.position.y = -0.59;
+    lanternPivot.add(bottom);
+
+    const glowLight = new THREE.PointLight('#fbbf24', 0.0, 5.5);
+    glowLight.position.set(0, -0.42, 0.25);
+    lanternPivot.add(glowLight);
+
+    cpGroup.add(lanternPivot);
+    cpGroup.position.set(toWX(cp.x), toWY(cp.y, activeLevel.height), -0.35);
+    worldGroup.add(cpGroup);
+    dynamicObjects.checkpoints.push({
+      data: cp,
+      group: cpGroup,
+      pivot: lanternPivot,
+      glassMat,
+      glowLight,
+      lit: false,
+      swingAngle: 0,
+      swingVel: 0
+    });
   }
 
   // Build Detailed Jump Target Markers (layered gilded ring + inner crystal ring + subtle glow column)
@@ -2229,6 +2322,14 @@ function getLevelTasks() {
       { label: 'Walk over brown soil plots to sprout crops', done: player.plantedCount >= 1 }
     ];
   }
+  if (currentLevelId === 'stage-05') {
+    return [
+      { label: 'Swing across the ravine on the meadow vine', done: player.usedVine },
+      { label: 'Light the Cliffside Lantern Checkpoint', done: player.checkpointLit },
+      { label: 'Grab the Golden Acorn on the Summit', done: player.hasAcorn || player.levelComplete },
+      { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
+    ];
+  }
   return [
     { label: 'Free Play! Press Tab for Shaman Mode', done: shamanMode },
     { label: 'Click anywhere in Shaman Mode to spawn 3D props', done: shamanPlatforms.length > 0 },
@@ -2364,7 +2465,7 @@ function triggerVictory() {
   SFX.win();
   updateQuestUI();
 
-  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'home'];
+  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'home'];
   const idx = order.indexOf(currentLevelId);
   const nextId = order[(idx + 1) % order.length];
   const nextLvl = LEVELS[nextId];
@@ -2669,12 +2770,41 @@ function stepPhysics(dt, time) {
     executeJumpImpulse();
   }
 
-  // Fall safety respawn
+  // Fall safety respawn (uses lit Meadow Lantern Checkpoint when active!)
   if (player.y > activeLevel.height + 160) {
-    player.x = activeLevel.spawn.x;
-    player.y = activeLevel.spawn.y - 4;
+    const resp = player.checkpoint || activeLevel.spawn;
+    player.x = resp.x;
+    player.y = resp.y - 6;
+    player.prevX = player.x;
+    player.prevY = player.y;
     player.vx = 0;
     player.vy = 0;
+    player.onVine = null;
+    player.vineLaunchTimer = 0;
+    player.squashY = 0.78;
+    player.squashXZ = 1.24;
+    spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.2, 0xfde68a, 10, 2.8, { additive: true, grav: 2.2, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
+    if (player.checkpoint) spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.05, 'RESPAWN', 'combo');
+  }
+
+  // v27: Check Meadow Lantern Checkpoints
+  for (let ci = 0; ci < dynamicObjects.checkpoints.length; ci++) {
+    const cp = dynamicObjects.checkpoints[ci];
+    if (!cp.lit && Math.hypot(player.x - cp.data.x, (player.y - 24) - (cp.data.y - 24)) < 58) {
+      cp.lit = true;
+      cp.swingVel = 4.2 * (player.vx >= 0 ? 1 : -1);
+      cp.glassMat.color.set('#fef08a');
+      cp.glassMat.emissive.set('#f59e0b');
+      cp.glassMat.emissiveIntensity = 1.55;
+      cp.glowLight.intensity = 1.85;
+      player.checkpoint = { x: cp.data.x, y: cp.data.y };
+      player.checkpointLit = true;
+      const cx = toWX(cp.data.x), cy = toWY(cp.data.y, activeLevel.height);
+      spawnBurst(cx + 0.42, cy + 1.35, 0xfbbf24, 16, 3.4, { additive: true, grav: 1.4, scale0: 0.95, scaleEnd: 0.05, life: 0.55 });
+      SFX.checkpoint();
+      registerComboCollect(cx, cy + 1.9, 2, 'CHECKPOINT');
+      updateQuestUI();
+    }
   }
 
   // Vine catch check
@@ -3720,6 +3850,20 @@ function animate(now) {
     // Gentle vine idle sway
     if (dynamicObjects.vineMesh && !player.onVine) {
       dynamicObjects.vineMesh.rotation.z = Math.sin(t * 2.0) * 0.14;
+    }
+
+    // v27: Animate Meadow Lantern Checkpoints (pendulum swing + warm ember pulse)
+    for (let ci = 0; ci < dynamicObjects.checkpoints.length; ci++) {
+      const cp = dynamicObjects.checkpoints[ci];
+      const springAcc = -22.0 * cp.swingAngle - 3.6 * cp.swingVel;
+      cp.swingVel += springAcc * dt;
+      cp.swingAngle += cp.swingVel * dt;
+      cp.pivot.rotation.z = cp.swingAngle + Math.sin(t * 2.1 + ci) * (cp.lit ? 0.08 : 0.035);
+      if (cp.lit) {
+        const pulse = 1.45 + Math.sin(t * 5.2 + ci) * 0.25;
+        cp.glassMat.emissiveIntensity = pulse;
+        cp.glowLight.intensity = 1.65 + Math.sin(t * 4.7 + ci) * 0.3;
+      }
     }
 
     // Drift meadow clouds, shimmer sunbeams & gently float pollen motes
