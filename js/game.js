@@ -631,6 +631,8 @@ const dynamicObjects = {
   foliage: [],
   mistRibbons: [],
   windLeaves: [],
+  windLeavesIM: null,
+  cloudsIM: null,
   pollenPoints: null,
   sunGlow: null,
   heroShadow: null,
@@ -912,6 +914,8 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.foliage = [];
   dynamicObjects.mistRibbons = [];
   dynamicObjects.windLeaves = [];
+  dynamicObjects.windLeavesIM = null;
+  dynamicObjects.cloudsIM = null;
 
   // Shared rolling background meadow elevation: gentle sunlit hills right behind the platforms (y ~ -0.6 to +1.8)
   function sampleHillY(wx, wz) {
@@ -1285,24 +1289,36 @@ function buildMeadowBackdrop(level) {
   addInstanced(cardGeo, pineLeafSun, leafBuckets.pineSun, 0.18);
   addInstanced(cardGeo, pineLeafShade, leafBuckets.pineShade, 0.16);
 
-  // Gently tumbling wind-blown natural meadow leaves (lightweight Lambert)
+  // v28: Instanced tumbling wind-blown meadow leaves (1 draw call + 1 material, zero per-frame allocations)
   const leafGeo = new THREE.CircleGeometry(0.09, 5);
   const leafColors = ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
-  const leafMats = leafColors.map(c => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }));
+  const leafMat = new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
   const leafCount = isMobileViewport() ? 6 : 14;
+  const windLeavesIM = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
+  const _lc = new THREE.Color();
   for (let i = 0; i < leafCount; i++) {
-    const leaf = new THREE.Mesh(leafGeo, leafMats[i % leafMats.length]);
-    leaf.scale.set(1.4, 0.58, 1);
-    leaf.position.set(Math.random() * (worldW + 10) - 4, 2 + Math.random() * 11, (Math.random() - 0.5) * 6);
-    worldGroup.add(leaf);
+    const lx = Math.random() * (worldW + 10) - 4;
+    const ly = 2 + Math.random() * 11;
+    const lz = (Math.random() - 0.5) * 6;
+    _tmpObj3D.position.set(lx, ly, lz);
+    _tmpObj3D.rotation.set(0, 0, 0);
+    _tmpObj3D.scale.set(1.4, 0.58, 1);
+    _tmpObj3D.updateMatrix();
+    windLeavesIM.setMatrixAt(i, _tmpObj3D.matrix);
+    _lc.set(leafColors[i % leafColors.length]);
+    windLeavesIM.setColorAt(i, _lc);
     dynamicObjects.windLeaves.push({
-      mesh: leaf,
+      x: lx, y: ly, z: lz, rx: 0, rz: 0,
       vx: 0.55 + Math.random() * 0.55,
       vy: -(0.18 + Math.random() * 0.25),
       spin: 1.4 + Math.random() * 2.2,
       phase: Math.random() * 6.28
     });
   }
+  windLeavesIM.instanceMatrix.needsUpdate = true;
+  if (windLeavesIM.instanceColor) windLeavesIM.instanceColor.needsUpdate = true;
+  worldGroup.add(windLeavesIM);
+  dynamicObjects.windLeavesIM = windLeavesIM;
 
   // Subtle feathered sunbeam shafts (soft atmospheric glow, no harsh diagonal sky stripes)
   dynamicObjects.godRays = [];
@@ -1429,20 +1445,25 @@ function buildMeadowBackdrop(level) {
     fog: false
   });
   const cloudCount = isMobileViewport() ? 5 : 8;
+  // v28: Instanced meadow sky clouds (collapses all cloud quads into 1 draw call)
+  const cloudUnitGeo = new THREE.PlaneGeometry(1, 1);
+  const cloudsIM = new THREE.InstancedMesh(cloudUnitGeo, cloudMat, cloudCount);
   for (let i = 0; i < cloudCount; i++) {
-    const cGroup = new THREE.Group();
     const cw = 11.5 + (i % 3) * 4.2;
     const ch = 5.2 + (i % 2) * 1.8;
-    const mainPuff = new THREE.Mesh(new THREE.PlaneGeometry(cw, ch), cloudMat);
-    cGroup.add(mainPuff);
-    cGroup.position.set(
-      i * ((worldW + 30) / cloudCount) - 8,
-      12.5 + (i % 3) * 2.6,
-      -38 - (i % 3) * 11
-    );
-    worldGroup.add(cGroup);
-    dynamicObjects.clouds.push(cGroup);
+    const cx = i * ((worldW + 30) / cloudCount) - 8;
+    const cy = 12.5 + (i % 3) * 2.6;
+    const cz = -38 - (i % 3) * 11;
+    _tmpObj3D.position.set(cx, cy, cz);
+    _tmpObj3D.rotation.set(0, 0, 0);
+    _tmpObj3D.scale.set(cw, ch, 1);
+    _tmpObj3D.updateMatrix();
+    cloudsIM.setMatrixAt(i, _tmpObj3D.matrix);
+    dynamicObjects.clouds.push({ x: cx, y: cy, z: cz, w: cw, h: ch });
   }
+  cloudsIM.instanceMatrix.needsUpdate = true;
+  worldGroup.add(cloudsIM);
+  dynamicObjects.cloudsIM = cloudsIM;
 
   // v23: Instanced flittering meadow butterflies (1 draw call, zero texture overhead)
   const bFlyCount = isMobileViewport() ? 8 : 14;
@@ -2957,6 +2978,7 @@ function performRoll() {
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 const zPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+const _shamanHitVec = new THREE.Vector3();
 
 canvas.addEventListener('pointerdown', (e) => {
   ensureAudio();
@@ -2965,7 +2987,7 @@ canvas.addEventListener('pointerdown', (e) => {
   pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerNDC, gameCamera);
-  const hit = new THREE.Vector3();
+  const hit = _shamanHitVec;
   if (raycaster.ray.intersectPlane(zPlane, hit)) {
     const px = hit.x / SCALE;
     const py = activeLevel.height - hit.y / SCALE;
@@ -3261,7 +3283,17 @@ function resetAllControls() {
 }
 window.addEventListener('blur', resetAllControls);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) resetAllControls();
+  if (document.hidden) {
+    resetAllControls();
+    if (audioCtx && audioCtx.state === 'running') {
+      audioCtx.suspend().catch(() => {});
+    }
+  } else {
+    lastTime = performance.now();
+    if (audioCtx && audioCtx.state === 'suspended' && !sfxMuted) {
+      audioCtx.resume().catch(() => {});
+    }
+  }
 });
 
 function bindHoldBtn(id, onDown, onUp) {
@@ -3422,6 +3454,10 @@ function stepAdaptiveDpr(rawDtMs) {
 
 function animate(now) {
   requestAnimationFrame(animate);
+  if (document.hidden) {
+    lastTime = now;
+    return;
+  }
   const rawDtMs = Math.max(0.1, now - lastTime);
   const dt = Math.min(0.05, rawDtMs / 1000);
   lastTime = now;
@@ -3866,10 +3902,21 @@ function animate(now) {
       }
     }
 
-    // Drift meadow clouds, shimmer sunbeams & gently float pollen motes
-    for (const c of dynamicObjects.clouds) {
-      c.position.x += dt * 0.35;
-      if (c.position.x > activeLevel.width * SCALE + 10) c.position.x = -8;
+    // v28: Drift instanced meadow clouds (1 draw call, zero allocations)
+    if (dynamicObjects.cloudsIM && dynamicObjects.clouds.length > 0) {
+      const cIM = dynamicObjects.cloudsIM;
+      const maxCX = activeLevel.width * SCALE + 10;
+      for (let i = 0; i < dynamicObjects.clouds.length; i++) {
+        const c = dynamicObjects.clouds[i];
+        c.x += dt * 0.35;
+        if (c.x > maxCX) c.x = -8;
+        _tmpObj3D.position.set(c.x, c.y, c.z);
+        _tmpObj3D.rotation.set(0, 0, 0);
+        _tmpObj3D.scale.set(c.w, c.h, 1);
+        _tmpObj3D.updateMatrix();
+        cIM.setMatrixAt(i, _tmpObj3D.matrix);
+      }
+      cIM.instanceMatrix.needsUpdate = true;
     }
     for (let i = 0; i < dynamicObjects.godRays.length; i++) {
       const r = dynamicObjects.godRays[i];
@@ -4000,15 +4047,26 @@ function animate(now) {
       mr.mesh.position.y = mr.baseY + Math.sin(t * 0.45 + mr.phase) * 0.25;
       if (mr.mesh.position.x > activeLevel.width * SCALE + 10) mr.mesh.position.x = -10;
     }
-    for (const lf of dynamicObjects.windLeaves) {
-      lf.mesh.position.x += dt * lf.vx;
-      lf.mesh.position.y += dt * lf.vy + Math.sin(t * 2.2 + lf.phase) * dt * 0.35;
-      lf.mesh.rotation.x += dt * lf.spin;
-      lf.mesh.rotation.z += dt * lf.spin * 0.7;
-      if (lf.mesh.position.x > activeLevel.width * SCALE + 8 || lf.mesh.position.y < -1) {
-        lf.mesh.position.x = -5;
-        lf.mesh.position.y = 5 + Math.random() * 9;
+    if (dynamicObjects.windLeavesIM && dynamicObjects.windLeaves.length > 0) {
+      const lIM = dynamicObjects.windLeavesIM;
+      const maxLX = activeLevel.width * SCALE + 8;
+      for (let i = 0; i < dynamicObjects.windLeaves.length; i++) {
+        const lf = dynamicObjects.windLeaves[i];
+        lf.x += dt * lf.vx;
+        lf.y += dt * lf.vy + Math.sin(t * 2.2 + lf.phase) * dt * 0.35;
+        lf.rx += dt * lf.spin;
+        lf.rz += dt * lf.spin * 0.7;
+        if (lf.x > maxLX || lf.y < -1) {
+          lf.x = -5;
+          lf.y = 5 + Math.random() * 9;
+        }
+        _tmpObj3D.position.set(lf.x, lf.y, lf.z);
+        _tmpObj3D.rotation.set(lf.rx, 0, lf.rz);
+        _tmpObj3D.scale.set(1.4, 0.58, 1);
+        _tmpObj3D.updateMatrix();
+        lIM.setMatrixAt(i, _tmpObj3D.matrix);
       }
+      lIM.instanceMatrix.needsUpdate = true;
     }
 
     // v21 Smooth cinema camera with directional look-ahead, tall-mobile vertical deadzone & dual-axis micro-shake
