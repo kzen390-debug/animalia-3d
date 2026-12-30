@@ -128,6 +128,9 @@ const LEVELS = {
       { id: 'jt0', x: 1000, y: 390, radius: 85, label: 'Ground Marker' },
       { id: 'jt1', x: 1160, y: 320, radius: 68, label: 'Wood Block Marker' }
     ],
+    coins: [
+      { x: 960, y: 345 }, { x: 1050, y: 295 }, { x: 1160, y: 260 }, { x: 1340, y: 335 }
+    ],
     farmPlots: []
   },
   'tutorial-02': {
@@ -144,6 +147,10 @@ const LEVELS = {
     acorn: { x: 2020, y: 361 },
     hole: { x: 140, y: 390 },
     checkpoints: [{ x: 1350, y: 390 }],
+    coins: [
+      { x: 440, y: 285 }, { x: 520, y: 265 }, { x: 920, y: 355 }, { x: 1040, y: 355 },
+      { x: 1260, y: 255 }, { x: 1310, y: 220 }, { x: 1520, y: 350 }, { x: 1840, y: 350 }
+    ],
     jumpTargets: [],
     farmPlots: []
   },
@@ -188,6 +195,11 @@ const LEVELS = {
     ],
     vines: [{ x: 610, y: 120, length: 165 }],
     checkpoints: [{ x: 1350, y: 270 }],
+    coins: [
+      { x: 560, y: 275 }, { x: 645, y: 260 }, { x: 840, y: 355 },
+      { x: 1095, y: 235 }, { x: 1175, y: 195 }, { x: 1450, y: 232 },
+      { x: 1790, y: 305 }, { x: 1995, y: 245 }, { x: 2115, y: 262 }
+    ],
     acorn: { x: 2210, y: 271 },
     hole: { x: 170, y: 390 },
     jumpTargets: [],
@@ -202,6 +214,9 @@ const LEVELS = {
       { id: 'bounce', x: 730, y: 390, w: 110, h: 150, kind: 'spring' }
     ],
     vines: [{ x: 1180, y: 110, length: 165 }],
+    coins: [
+      { x: 650, y: 350 }, { x: 785, y: 255 }, { x: 845, y: 215 }, { x: 950, y: 245 }, { x: 1180, y: 245 }
+    ],
     acorn: { x: 990, y: 256 },
     hole: { x: 240, y: 390 },
     jumpTargets: [],
@@ -653,6 +668,8 @@ const dynamicObjects = {
   birds: [],
   trampolines: [],
   checkpoints: [],
+  coinsIM: null,
+  coins: [],
   acornLight: null,
   burrowLight: null,
   floatingEmote: null,
@@ -2052,6 +2069,8 @@ function clearWorld() {
   dynamicObjects.shamanMeshes = [];
   dynamicObjects.trampolines = [];
   dynamicObjects.checkpoints = [];
+  dynamicObjects.coinsIM = null;
+  dynamicObjects.coins = [];
   dynamicObjects.vineMesh = null;
   dynamicObjects.acornMesh = null;
   dynamicObjects.burrowMesh = null;
@@ -2178,6 +2197,34 @@ function loadLevel(levelId) {
       swingAngle: 0,
       swingVel: 0
     });
+  }
+
+  // v31: Build 1-draw-call Instanced Collectible Meadow Coins along jump arcs
+  const levelCoins = activeLevel.coins || [];
+  if (levelCoins.length > 0) {
+    const coinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.065, 14);
+    coinGeo.rotateX(Math.PI * 0.5);
+    const coinMat = new THREE.MeshStandardMaterial({
+      color: '#fbbf24',
+      emissive: '#d97706',
+      emissiveIntensity: 0.35,
+      metalness: 0.72,
+      roughness: 0.24
+    });
+    const coinsIM = new THREE.InstancedMesh(coinGeo, coinMat, levelCoins.length);
+    for (let i = 0; i < levelCoins.length; i++) {
+      const c = levelCoins[i];
+      const wx = toWX(c.x), wy = toWY(c.y, activeLevel.height);
+      _tmpObj3D.position.set(wx, wy, 0);
+      _tmpObj3D.rotation.set(0, i * 0.55, 0);
+      _tmpObj3D.scale.setScalar(1.0);
+      _tmpObj3D.updateMatrix();
+      coinsIM.setMatrixAt(i, _tmpObj3D.matrix);
+      dynamicObjects.coins.push({ x: c.x, y: c.y, wx, wy, collected: false, phase: i * 0.65 });
+    }
+    coinsIM.instanceMatrix.needsUpdate = true;
+    worldGroup.add(coinsIM);
+    dynamicObjects.coinsIM = coinsIM;
   }
 
   // Build Detailed Jump Target Markers (layered gilded ring + inner crystal ring + subtle glow column)
@@ -2893,6 +2940,30 @@ function stepPhysics(dt, time) {
       player.happyTimer = 1.1;
       triggerHaptic([14, 28, 18]);
       registerComboCollect(cx, cy + 1.9, 2, 'CHECKPOINT');
+      updateQuestUI();
+    }
+  }
+
+  // v31: Collect Instanced Meadow Coins & chain combo chimes
+  if (dynamicObjects.coins.length > 0 && dynamicObjects.coinsIM) {
+    let anyCollected = false;
+    for (let ci = 0; ci < dynamicObjects.coins.length; ci++) {
+      const coin = dynamicObjects.coins[ci];
+      if (coin.collected) continue;
+      if (Math.hypot(player.x - coin.x, (player.y - 24) - coin.y) < 44) {
+        coin.collected = true;
+        anyCollected = true;
+        _tmpObj3D.position.set(coin.wx, coin.wy, 0);
+        _tmpObj3D.scale.setScalar(0);
+        _tmpObj3D.updateMatrix();
+        dynamicObjects.coinsIM.setMatrixAt(ci, _tmpObj3D.matrix);
+        spawnBurst(coin.wx, coin.wy, 0xfde047, 9, 2.8, { additive: true, grav: 1.8, scale0: 0.85, scaleEnd: 0.05, life: 0.42 });
+        registerComboCollect(coin.wx, coin.wy + 0.55, 1, '+1');
+        triggerHaptic(10);
+      }
+    }
+    if (anyCollected) {
+      dynamicObjects.coinsIM.instanceMatrix.needsUpdate = true;
       updateQuestUI();
     }
   }
@@ -3997,6 +4068,21 @@ function animate(now) {
         cp.glassMat.emissiveIntensity = pulse;
         cp.glowLight.intensity = 1.65 + Math.sin(t * 4.7 + ci) * 0.3;
       }
+    }
+
+    // v31: Spin & bob instanced collectible meadow coins (1 draw call)
+    if (dynamicObjects.coinsIM && dynamicObjects.coins.length > 0) {
+      const coinIM = dynamicObjects.coinsIM;
+      for (let ci = 0; ci < dynamicObjects.coins.length; ci++) {
+        const coin = dynamicObjects.coins[ci];
+        if (coin.collected) continue;
+        _tmpObj3D.position.set(coin.wx, coin.wy + Math.sin(t * 3.4 + coin.phase) * 0.11, 0);
+        _tmpObj3D.rotation.set(0, t * 2.6 + coin.phase, 0);
+        _tmpObj3D.scale.setScalar(1.0);
+        _tmpObj3D.updateMatrix();
+        coinIM.setMatrixAt(ci, _tmpObj3D.matrix);
+      }
+      coinIM.instanceMatrix.needsUpdate = true;
     }
 
     // v28: Drift instanced meadow clouds (1 draw call, zero allocations)
