@@ -791,6 +791,46 @@ sharedPebbleMat.userData.shared = true;
 const sharedCliffRockGeo = new THREE.DodecahedronGeometry(0.52, 0);
 const sharedCliffRockMat = new THREE.MeshStandardMaterial({ color: '#8a7a68', roughness: 0.96, metalness: 0.02, flatShading: true });
 sharedCliffRockMat.userData.shared = true;
+// v37: Shared 5-petal stylized wildflower blossom geometry & wind-swayed material
+const sharedFlowerGeo = (() => {
+  const g = new THREE.BufferGeometry();
+  const verts = [];
+  const petals = 5;
+  for (let i = 0; i < petals; i++) {
+    const a0 = (i / petals) * Math.PI * 2;
+    const a1 = a0 + 0.42;
+    const a2 = a0 - 0.42;
+    const rOuter = 0.145;
+    const rSide = 0.075;
+    verts.push(
+      0, 0.02, 0,
+      Math.cos(a2) * rSide, 0.045, Math.sin(a2) * rSide,
+      Math.cos(a0) * rOuter, 0.065, Math.sin(a0) * rOuter,
+      0, 0.02, 0,
+      Math.cos(a0) * rOuter, 0.065, Math.sin(a0) * rOuter,
+      Math.cos(a1) * rSide, 0.045, Math.sin(a1) * rSide
+    );
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.computeVertexNormals();
+  return g;
+})();
+const sharedFlowerMat = new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
+sharedFlowerMat.userData.shared = true;
+sharedFlowerMat.onBeforeCompile = function (shader) {
+  shader.uniforms.uWindTime = skyUniforms.uTime;
+  shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <begin_vertex>',
+    `#include <begin_vertex>
+    float _fPhase = 0.0;
+    #ifdef USE_INSTANCING
+      _fPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.9;
+    #endif
+    transformed.x += sin(uWindTime * 2.1 + _fPhase) * 0.032;
+    transformed.y += cos(uWindTime * 1.7 + _fPhase * 1.3) * 0.012;`
+  );
+};
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -1930,6 +1970,7 @@ function createPlatformMesh(p, levelH) {
     const clumpCount = Math.max(2, Math.min(isMobileViewport() ? 7 : 12, Math.floor(w / 2.2)));
     const tuftSpecs = [];
     const pebbleSpecs = [];
+    const flowerSpecs = [];
     const platSeed = Math.round(p.x * 0.1 + p.y * 0.3);
     for (let cl = 0; cl < clumpCount; cl++) {
       // Irregular clump anchor along the platform (leaves natural open grass clearings between clumps)
@@ -1960,6 +2001,22 @@ function createPlatformMesh(p, levelH) {
           ry: hash2(cl, 7, 89) * Math.PI
         });
       }
+      // v37: Collect organic meadow wildflower blossoms nestled inside grass clumps
+      if (hash2(cl, platSeed + 23, 91) > 0.36) {
+        const flCount = 1 + (hash2(cl, platSeed + 29, 93) > 0.58 ? 1 : 0);
+        for (let fl = 0; fl < flCount; fl++) {
+          flowerSpecs.push({
+            x: Math.max(-w * 0.45, Math.min(w * 0.45, cx + (hash2(cl * 5 + fl, platSeed, 109) - 0.5) * 0.85)),
+            y: h * 0.5 + 0.16 + hash2(cl * 5 + fl, platSeed, 113) * 0.14,
+            z: Math.max(-1.26, Math.min(1.26, cz + (hash2(cl * 5 + fl, platSeed, 127) - 0.5) * 0.42)),
+            sc: 0.72 + hash2(cl * 5 + fl, platSeed, 131) * 0.52,
+            ry: hash2(cl * 5 + fl, platSeed, 137) * Math.PI * 2,
+            tiltX: (hash2(cl * 5 + fl, platSeed, 139) - 0.5) * 0.35,
+            tiltZ: (hash2(cl * 5 + fl, platSeed, 149) - 0.5) * 0.35,
+            colIdx: Math.floor(hash2(cl * 5 + fl, platSeed, 151) * 5)
+          });
+        }
+      }
     }
     if (pebbleSpecs.length > 0) {
       const pebbleIM = new THREE.InstancedMesh(sharedPebbleGeo, sharedPebbleMat, pebbleSpecs.length);
@@ -1973,6 +2030,24 @@ function createPlatformMesh(p, levelH) {
       }
       pebbleIM.instanceMatrix.needsUpdate = true;
       group.add(pebbleIM);
+    }
+    if (flowerSpecs.length > 0) {
+      const flowerPalette = [0xfde047, 0xfffbeb, 0xfda4af, 0x93c5fd, 0xd8b4fe];
+      const flowerIM = new THREE.InstancedMesh(sharedFlowerGeo, sharedFlowerMat, flowerSpecs.length);
+      const _flCol = new THREE.Color();
+      for (let fi = 0; fi < flowerSpecs.length; fi++) {
+        const fs = flowerSpecs[fi];
+        _tmpObj3D.position.set(fs.x, fs.y, fs.z);
+        _tmpObj3D.rotation.set(fs.tiltX, fs.ry, fs.tiltZ);
+        _tmpObj3D.scale.setScalar(fs.sc);
+        _tmpObj3D.updateMatrix();
+        flowerIM.setMatrixAt(fi, _tmpObj3D.matrix);
+        _flCol.setHex(flowerPalette[fs.colIdx % flowerPalette.length]);
+        flowerIM.setColorAt(fi, _flCol);
+      }
+      flowerIM.instanceMatrix.needsUpdate = true;
+      if (flowerIM.instanceColor) flowerIM.instanceColor.needsUpdate = true;
+      group.add(flowerIM);
     }
     const grassCardMat = new THREE.MeshLambertMaterial({
       map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
@@ -2103,6 +2178,19 @@ function createPlatformMesh(p, levelH) {
       }
       boltIM.instanceMatrix.needsUpdate = true;
       group.add(boltIM);
+      if (p.move) {
+        // v37: Underside brass carriage bracket + warm amber guide beacon for moving ferries/lifts
+        const railMat = new THREE.MeshStandardMaterial({ color: 0xb48332, metalness: 0.62, roughness: 0.34 });
+        const carriage = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.12, depth * 0.42), railMat);
+        carriage.position.set(0, -h * 0.5 - 0.06, 0);
+        group.add(carriage);
+        const beaconMat = new THREE.MeshStandardMaterial({
+          color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.78, roughness: 0.25
+        });
+        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), beaconMat);
+        beacon.position.set(0, h * 0.5 - capH - 0.04, depth * 0.5 + 0.16);
+        group.add(beacon);
+      }
     }
 
     // Chocolate glossy drip lip along front rim
@@ -2185,7 +2273,7 @@ function createPlatformMesh(p, levelH) {
 
 function disposeObjectTree(root) {
   root.traverse((obj) => {
-    if (obj.geometry && obj.geometry !== sharedPebbleGeo && obj.geometry !== sharedCliffRockGeo) {
+    if (obj.geometry && obj.geometry !== sharedPebbleGeo && obj.geometry !== sharedCliffRockGeo && obj.geometry !== sharedFlowerGeo) {
       obj.geometry.dispose();
     }
     if (!obj.material) return;
