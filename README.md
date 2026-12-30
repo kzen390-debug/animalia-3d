@@ -1,15 +1,13 @@
-# Animalia 3D — Sculta + Three.js Remake
+# Animalia 3D (2.5D Cel-Shaded Edition)
 
-A 3D web and mobile-friendly remake of [Animalia](https://github.com/nicojano200-stack/Animalia), featuring 7 watertight 3D models sculpted in **Sculta** (`sculta-3d` WASM), procedural FBM/Voronoi noise PBR textures & bump maps, atmospheric depth lighting, and a responsive liquid-glass HUD.
+Optimized multi-file 2.5D/3D web & mobile platformer built with Three.js, custom 2.5D cel-shading & inverted-hull ink outline GLSL shaders, and parametric watertight Sculta `.glb` character models.
 
-**Live Demo:** [https://animalia-3d.vercel.app](https://animalia-3d.vercel.app)
-
-## Highlights
-- **7 Watertight Sculta Models (`sculta/*.sculta`):** Meadow Hamster, Meadow Bunny, Tuxedo Cat, Red Fox, Golden Acorn, Hamster Burrow, and Purple Trampoline — embedded as binary glTF 2.0 (`.glb`) directly inside `index.html` with articulated limb, ear, and tail animations.
-- **Procedural Noise PBR & Bump Maps:** Real-time 2D FBM & Voronoi noise textures and bump maps for clover grass, layered soil & pebbles, oak wood planks, frosted Voronoi ice, marbled chocolate, masonry stone walls, and plush character fur micro-bump.
-- **Atmospheric Depth Lighting:** Exponential depth fog (`THREE.FogExp2`), animated FBM sky dome with solar disc and drifting clouds, additive volumetric sunbeam god-rays, drifting meadow pollen motes, and warm point lights on the Golden Acorn and Hamster Burrow.
-- **Web & Mobile Friendly:** Responsive safe-area HUD (`env(safe-area-inset-*)`), collapsible Quest drawer, ergonomic multi-touch controls (`touch-action: none`), portrait-adaptive camera framing, and 1-finger orbit + 2-finger pinch-to-zoom in the 3D Sculta Studio.
-- **All 5 Playable Levels + Shaman Mode:** `tutorial-01` through `tutorial-04` and `home` sandbox, with variable jump height, coyote time, jump buffering, roll dash, vine swing, and live 3D prop summoning.
-
-## Running Locally
-Open `index.html` in any modern desktop or mobile browser (no build step required).
+## Multi-File Architecture
+- `index.html` — Clean semantic entry shell (9.8 KB)
+- `css/styles.css` — Responsive desktop & mobile HUD styles
+- `js/textures.js` — Procedural PBR canvas textures
+- `js/shaders.js` — 2.5D cel-shading, inverted-hull ink outline, sky, cloud, and mountain GLSL shaders
+- `js/rig.js` — 15+ joint hierarchical skeletal rig (`pelvis`, `chest`, `neck`, `head`, `earL/R`, `scarfL/R`, `shoulderL/R`, `elbowL/R`, `hipL/R`, `kneeL/R`, `tail`)
+- `js/game.js` — Parallel binary `.glb` asset loader, 120 Hz fixed-timestep physics, shaped 4-pose overlapping animation, Web Audio SFX, and game loop
+- `assets/models/*.glb` — 8 real binary `.glb` 3D models loaded in parallel
+- `sculta/hamster.sculta` — Parametric Sculta source for the 40-part Meadow Hamster
