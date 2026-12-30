@@ -231,6 +231,34 @@ const LEVELS = {
     ],
     jumpTargets: [], farmPlots: []
   },
+  'stage-07': {
+    id: 'stage-07', name: 'Stage 07', theme: 'Frostbite Spire',
+    width: 2560, height: 640,
+    platforms: [
+      { id: 'frost-start', x: 0, y: 410, w: 420, h: 180, kind: 'grass' },
+      { id: 'crumb-1', x: 485, y: 400, w: 155, h: 36, kind: 'wood', crumble: true },
+      { id: 'crumb-2', x: 705, y: 385, w: 155, h: 36, kind: 'wood', crumble: true },
+      { id: 'glacier-deck', x: 925, y: 385, w: 360, h: 205, kind: 'ice' },
+      { id: 'spire-spring', x: 1285, y: 385, w: 110, h: 205, kind: 'spring' },
+      { id: 'crumb-3', x: 1475, y: 275, w: 155, h: 36, kind: 'wood', crumble: true },
+      { id: 'frost-ferry', x: 1790, y: 255, w: 190, h: 38, kind: 'wood', move: { axis: 'x', range: 105, speed: 1.55, phase: 0.4 } },
+      { id: 'spire-summit', x: 2150, y: 245, w: 410, h: 245, kind: 'ice' }
+    ],
+    vines: [{ x: 1690, y: 75, length: 150 }],
+    spawn: { x: 130, y: 410 },
+    burrow: { x: 105, y: 410 },
+    acorn: { x: 2375, y: 210 },
+    checkpoints: [{ x: 1060, y: 385 }],
+    coins: [
+      { x: 560, y: 355 }, { x: 780, y: 340 },
+      { x: 1020, y: 345 }, { x: 1140, y: 345 },
+      { x: 1340, y: 265 }, { x: 1340, y: 205 },
+      { x: 1550, y: 230 },
+      { x: 1840, y: 205 },
+      { x: 2220, y: 205 }, { x: 2295, y: 205 }
+    ],
+    jumpTargets: [], farmPlots: []
+  },
   'home': {
     id: 'home', name: 'Home', theme: 'My Meadow Sandbox',
     width: 1600, height: 540, spawn: { x: 500, y: 390 },
@@ -333,6 +361,7 @@ const LEVEL_PAR_TIMES = {
   'tutorial-04': [12, 22],
   'stage-05':    [24, 38],
   'stage-06':    [28, 44],
+  'stage-07':    [29, 45],
   'home':        [25, 45]
 };
 const RECORDS_KEY = 'animalia3d_v21_records';
@@ -700,6 +729,7 @@ const dynamicObjects = {
   trampolines: [],
   checkpoints: [],
   movingPlatforms: [],
+  crumblePlatforms: [],
   coinsIM: null,
   coins: [],
   acornLight: null,
@@ -767,6 +797,7 @@ const player = {
   wallJumped: false,
   onPlatform: null,
   rodeMover: false,
+  triggeredCrumble: false,
   plantedCount: 0,
   levelComplete: false,
   emoteTimer: 0,
@@ -2179,6 +2210,14 @@ function createPlatformMesh(p, levelH) {
       }
       boltIM.instanceMatrix.needsUpdate = true;
       group.add(boltIM);
+      if (p.crumble) {
+        const crackMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.96 });
+        for (let ci = -1; ci <= 1; ci += 2) {
+          const seam = new THREE.Mesh(new THREE.BoxGeometry(0.11, capH + 0.04, depth + 0.19), crackMat);
+          seam.position.set(ci * w * 0.22, h * 0.5 - capH * 0.46, 0);
+          group.add(seam);
+        }
+      }
       if (p.move) {
         // v37: Underside brass carriage bracket + warm amber guide beacon for moving ferries/lifts
         const railMat = new THREE.MeshStandardMaterial({ color: 0xb48332, metalness: 0.62, roughness: 0.34 });
@@ -2303,6 +2342,7 @@ function clearWorld() {
   dynamicObjects.trampolines = [];
   dynamicObjects.checkpoints = [];
   dynamicObjects.movingPlatforms = [];
+  dynamicObjects.crumblePlatforms = [];
   dynamicObjects.mistRibbons = [];
   dynamicObjects.mistRibbonsIM = null;
   dynamicObjects.coinsIM = null;
@@ -2363,7 +2403,7 @@ function loadLevel(levelId) {
     hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
-    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, plantedCount: 0, levelComplete: false,
+    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, plantedCount: 0, levelComplete: false,
     checkpoint: null, checkpointLit: false,
     wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
@@ -2382,6 +2422,17 @@ function loadLevel(levelId) {
     worldGroup.add(pMesh);
     if (p.move) {
       dynamicObjects.movingPlatforms.push({
+        platform: p,
+        mesh: pMesh,
+        baseWX: pMesh.position.x,
+        baseWY: pMesh.position.y
+      });
+    }
+    if (p.crumble) {
+      p.crumbleState = 'solid';
+      p.crumbleTimer = 0;
+      p.collapsed = false;
+      dynamicObjects.crumblePlatforms.push({
         platform: p,
         mesh: pMesh,
         baseWX: pMesh.position.x,
@@ -2716,6 +2767,14 @@ function getLevelTasks() {
       { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
     ];
   }
+  if (currentLevelId === 'stage-07') {
+    return [
+      { label: 'Dash across the crumbling timber bridges', done: player.triggeredCrumble },
+      { label: 'Light the Glacier Lantern Checkpoint', done: player.checkpointLit },
+      { label: 'Grab the Golden Acorn on Frostbite Spire', done: player.hasAcorn || player.levelComplete },
+      { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
+    ];
+  }
   return [
     { label: 'Free Play! Press Tab for Shaman Mode', done: shamanMode },
     { label: 'Click anywhere in Shaman Mode to spawn 3D props', done: shamanPlatforms.length > 0 },
@@ -2851,7 +2910,7 @@ function triggerVictory() {
   SFX.win();
   updateQuestUI();
 
-  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'home'];
+  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'stage-07', 'home'];
   const idx = order.indexOf(currentLevelId);
   const nextId = order[(idx + 1) % order.length];
   const nextLvl = LEVELS[nextId];
@@ -2996,6 +3055,43 @@ function stepPhysics(dt, time) {
       }
     }
   }
+  // v39: Tick crumbling timber bridges (0.65s warning shudder -> collapse -> 2.8s auto-regenerate)
+  if (dynamicObjects.crumblePlatforms.length > 0) {
+    for (let ci = 0; ci < dynamicObjects.crumblePlatforms.length; ci++) {
+      const cp = dynamicObjects.crumblePlatforms[ci];
+      const p = cp.platform;
+      if (p.crumbleState === 'shaking') {
+        p.crumbleTimer -= dt;
+        const jx = Math.sin(levelTime * 54 + ci) * 0.085;
+        const jy = Math.cos(levelTime * 46 + ci) * 0.035;
+        cp.mesh.position.set(cp.baseWX + jx, cp.baseWY + jy, 0);
+        if (Math.random() < dt * 11) {
+          spawnBurst(cp.baseWX + (Math.random() - 0.5) * (p.w * SCALE * 0.8), cp.baseWY - 0.12, 0xc9a374, 1, 0.9, { grav: 4.8, scale0: 0.55, scaleEnd: 0.05, life: 0.34 });
+        }
+        if (p.crumbleTimer <= 0) {
+          p.crumbleState = 'collapsed';
+          p.collapsed = true;
+          p.crumbleTimer = 2.8;
+          cp.mesh.visible = false;
+          spawnBurst(cp.baseWX, cp.baseWY, 0xd6b082, 8, 2.5, { grav: 5.2, scale0: 0.85, scaleEnd: 0.05, life: 0.45 });
+          triggerHaptic(12);
+        }
+      } else if (p.crumbleState === 'collapsed') {
+        p.crumbleTimer -= dt;
+        if (p.crumbleTimer <= 0) {
+          p.crumbleState = 'solid';
+          p.collapsed = false;
+          cp.mesh.visible = true;
+          cp.mesh.position.set(cp.baseWX, cp.baseWY, 0);
+          cp.mesh.scale.set(0.4, 0.4, 0.4);
+          spawnBurst(cp.baseWX, cp.baseWY + 0.08, 0xfef3c7, 5, 1.8, { additive: true, grav: 1.5, scale0: 0.65, scaleEnd: 0.05, life: 0.32 });
+        }
+      } else if (cp.mesh.scale.x < 0.999) {
+        const s = Math.min(1, cp.mesh.scale.x + dt * 5.2);
+        cp.mesh.scale.set(s, s, s);
+      }
+    }
+  }
 
   // Timers for responsive platforming (coyote time + jump buffer + roll cooldown)
   if (player.coyoteTimer > 0) player.coyoteTimer -= dt;
@@ -3133,6 +3229,7 @@ function stepPhysics(dt, time) {
 
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
+    if (p.collapsed) continue;
     if (player.y > p.y + PHYS.ledgeSnapPx && player.y - player.h < p.y + p.h - 4) {
       if (player.x + player.w / 2 > p.x && player.x - player.w / 2 < p.x + p.w) {
         if (player.vx > 0) {
@@ -3161,6 +3258,7 @@ function stepPhysics(dt, time) {
 
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
+    if (p.collapsed) continue;
     if (player.x + player.w / 2 > p.x + 2 && player.x - player.w / 2 < p.x + p.w - 2) {
       if (player.vy >= 0 && prevY <= p.y + 12 && player.y >= p.y) {
         player.y = p.y;
@@ -3169,6 +3267,15 @@ function stepPhysics(dt, time) {
         if (p.move && !player.rodeMover) {
           player.rodeMover = true;
           questDirty = true;
+        }
+        if (p.crumble && p.crumbleState === 'solid') {
+          p.crumbleState = 'shaking';
+          p.crumbleTimer = 0.65;
+          if (!player.triggeredCrumble) {
+            player.triggeredCrumble = true;
+            questDirty = true;
+          }
+          triggerHaptic(10);
         }
         player.coyoteTimer = PHYS.coyoteTime;
         player.onSurface = p.kind;
