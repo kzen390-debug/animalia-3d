@@ -272,6 +272,14 @@ const SFX = {
   }
 };
 
+// v30: Guarded Android/mobile micro-haptic tactile feedback (silent when muted or unsupported)
+function triggerHaptic(pattern) {
+  if (sfxMuted) return;
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try { navigator.vibrate(pattern); } catch (_) {}
+  }
+}
+
 // ===== v21: Inline SVG Badges, Par Times, Records, Combo & Pooled Floating Popups =====
 const STAR_SVG_EMPTY = '<svg class="victory-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
 const STAR_SVG_FULL  = '<svg class="victory-star earned" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
@@ -2098,7 +2106,8 @@ function loadLevel(levelId) {
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
     usedVine: false, wallJumped: false, plantedCount: 0, levelComplete: false,
-    checkpoint: null, checkpointLit: false
+    checkpoint: null, checkpointLit: false,
+    wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
 
   // Build 3D Platforms
@@ -2742,6 +2751,20 @@ function stepPhysics(dt, time) {
 
   // v21 Gravity with apex hang-time softening + snappier fall curve + controlled wall slide
   const falling = player.vy > 0;
+  const isWallSliding = !player.grounded && player.wallDir !== 0 && player.vy > 36;
+  if (isWallSliding) {
+    player.wallDustTimer = (player.wallDustTimer || 0) - dt;
+    if (player.wallDustTimer <= 0) {
+      player.wallDustTimer = 0.105;
+      spawnBurst(
+        toWX(player.x + player.wallDir * (player.w * 0.48)),
+        toWY(player.y - player.h * 0.45, activeLevel.height),
+        0xe7d8c0, 2, 1.15, { grav: 1.6, scale0: 0.55, scaleEnd: 0.05, life: 0.28 }
+      );
+    }
+  } else {
+    player.wallDustTimer = 0;
+  }
   let grav = (player.wallDir !== 0 && falling)
     ? PHYS.wallSlideGrav
     : (falling ? PHYS.fallGrav : PHYS.riseGrav);
@@ -2802,6 +2825,8 @@ function stepPhysics(dt, time) {
           spawnBurst(wx, wy + 0.08, 0xc084fc, 8, 2.8, { additive: true, ring: true, grav: 0.4, scale0: 0.9, scaleEnd: 1.85, life: 0.34 });
           spawnBurst(wx, wy + 0.14, 0xf5d0fe, 8, 3.6, { additive: true, grav: 4.5, scale0: 0.8, scaleEnd: 0.05, life: 0.42 });
           spawnPopup(wx, wy + 1.0, 'BOUNCE', 'spring');
+          player.exciteTimer = 0.65;
+          triggerHaptic(22);
           for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
             const tr = dynamicObjects.trampolines[ti];
             if (tr.platform === p) { tr.comp = 0.42; tr.vel = -2.4; break; }
@@ -2865,6 +2890,8 @@ function stepPhysics(dt, time) {
       const cx = toWX(cp.data.x), cy = toWY(cp.data.y, activeLevel.height);
       spawnBurst(cx + 0.42, cy + 1.35, 0xfbbf24, 16, 3.4, { additive: true, grav: 1.4, scale0: 0.95, scaleEnd: 0.05, life: 0.55 });
       SFX.checkpoint();
+      player.happyTimer = 1.1;
+      triggerHaptic([14, 28, 18]);
       registerComboCollect(cx, cy + 1.9, 2, 'CHECKPOINT');
       updateQuestUI();
     }
@@ -2929,7 +2956,7 @@ function stepPhysics(dt, time) {
   // Check Golden Acorn Pickup
   if (activeLevel.acorn && !player.hasAcorn && dynamicObjects.acornMesh) {
     if (Math.hypot(player.x - activeLevel.acorn.x, (player.y - 24) - activeLevel.acorn.y) < 52) {
-      player.hasAcorn = true;
+      player.hasAcorn = true; player.happyTimer = 1.3; triggerHaptic([16, 26, 22]);
       const ax = toWX(activeLevel.acorn.x), ay = toWY(activeLevel.acorn.y, activeLevel.height);
       spawnBurst(ax, ay + 0.25, 0xfbbf24, 14, 3.4, { additive: true, grav: 1.6, scale0: 1.1, scaleEnd: 0.05, life: 0.58 });
       addCamShake(0.11);
@@ -2964,6 +2991,7 @@ function executeJumpImpulse() {
   triggerSquash(1.24, 1.8);
   player.earLagVel += 3.2;
   SFX.jump();
+  triggerHaptic(12);
   spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xfef3c7, 6, 2.2, { grav: 4.5, scale0: 0.78, scaleEnd: 0.06, life: 0.36 });
 }
 
@@ -3610,14 +3638,23 @@ function animate(now) {
       player.earLagVel += earForce * dt;
       player.earLag += player.earLagVel * dt;
 
-      // Natural idle blink cycle
+      // v30: Natural idle blink cycle + expressive reactive eye states (joy squint / bounce wide-eye)
+      if (player.happyTimer > 0) player.happyTimer = Math.max(0, player.happyTimer - dt);
+      if (player.exciteTimer > 0) player.exciteTimer = Math.max(0, player.exciteTimer - dt);
       player.blinkTimer -= dt;
       if (player.blinkTimer <= 0) {
         player.blinkDur = 0.125;
         player.blinkTimer = 2.5 + Math.random() * 2.6;
       }
       if (player.blinkDur > 0) player.blinkDur = Math.max(0, player.blinkDur - dt);
-      const eyeOpenY = player.blinkDur > 0 ? 0.10 : 1.0;
+      let eyeOpenY = 1.0;
+      if (player.blinkDur > 0) {
+        eyeOpenY = 0.10;
+      } else if (player.happyTimer > 0 || (player.emote && player.emoteTimer > 0)) {
+        eyeOpenY = 0.62;
+      } else if (player.exciteTimer > 0 || (!player.grounded && player.vy > 360)) {
+        eyeOpenY = 1.15;
+      }
 
       // Grounded world placement (feet stay planted on grass; stride bob is driven anatomically on Pelvis!)
       const breathe = Math.sin(t * 2.4) * 0.012;
