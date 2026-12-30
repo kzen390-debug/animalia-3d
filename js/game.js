@@ -223,15 +223,143 @@ function playTone(freq, dur = 0.14, type = 'sine', endFreq = null, vol = 0.14) {
   osc.stop(now + dur + 0.02);
 }
 
+const SCALE_SEMITONES = [0, 2, 4, 7, 9, 12, 14, 16];
 const SFX = {
   jump: () => playTone(260, 0.15, 'triangle', 540, 0.16),
   bounce: () => playTone(220, 0.28, 'sine', 780, 0.2),
+  bouncePunch: () => {
+    playTone(170, 0.09, 'triangle', 110, 0.16);
+    setTimeout(() => playTone(230, 0.28, 'sine', 820, 0.22), 38);
+  },
+  step: (pitch = 1.0) => playTone(125 * pitch + Math.random() * 18, 0.045, 'triangle', 75, 0.042),
+  land: (impact = 0.5) => playTone(115 + impact * 25, 0.09, 'sine', 48, 0.07 + impact * 0.08),
+  combo: (comboCount) => {
+    const idx = Math.min(SCALE_SEMITONES.length - 1, Math.max(0, comboCount - 1));
+    const f = 523.25 * Math.pow(2, SCALE_SEMITONES[idx] / 12);
+    playTone(f, 0.13, 'triangle', f * 1.18, 0.15);
+    if (comboCount >= 2) {
+      setTimeout(() => playTone(f * 1.25, 0.16, 'sine', f * 1.5, 0.12), 55);
+    }
+  },
   acorn: () => { playTone(587, 0.12, 'triangle', 880, 0.16); setTimeout(() => playTone(880, 0.18, 'triangle', 1174, 0.16), 90); },
   win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.22, 'triangle', f * 1.02, 0.16), i * 85)),
   shaman: () => playTone(440, 0.2, 'sine', 660, 0.14),
   emote: () => playTone(520, 0.11, 'sine', 720, 0.12),
   plant: () => playTone(340, 0.15, 'triangle', 520, 0.14)
 };
+
+// ===== v21: Inline SVG Badges, Par Times, Records, Combo & Pooled Floating Popups =====
+const STAR_SVG_EMPTY = '<svg class="victory-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+const STAR_SVG_FULL  = '<svg class="victory-star earned" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+const POPUP_ICO_PLUS = '<svg class="ui-ico" style="width:13px;height:13px" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>';
+
+const LEVEL_PAR_TIMES = {
+  'tutorial-01': [14, 24],
+  'tutorial-02': [22, 36],
+  'tutorial-03': [16, 28],
+  'tutorial-04': [12, 22],
+  'home':        [25, 45]
+};
+const RECORDS_KEY = 'animalia3d_v21_records';
+let levelTime = 0;
+let lastTimerStr = '';
+let questDirty = true;
+const comboState = { count: 0, maxCount: 1, timer: 0, windowSec: 3.2 };
+
+function loadRecords() {
+  try { return JSON.parse(localStorage.getItem(RECORDS_KEY) || '{}'); }
+  catch (_) { return {}; }
+}
+function saveRecord(levelId, timeSec, stars) {
+  const recs = loadRecords();
+  const prev = recs[levelId];
+  const isNewBest = !prev || timeSec < prev.bestTime;
+  recs[levelId] = {
+    bestTime: isNewBest ? timeSec : prev.bestTime,
+    bestStars: prev ? Math.max(prev.bestStars, stars) : stars
+  };
+  try { localStorage.setItem(RECORDS_KEY, JSON.stringify(recs)); } catch (_) {}
+  return { isNewBest, bestTime: recs[levelId].bestTime };
+}
+function formatTime(sec) {
+  const sSec = Math.max(0, sec);
+  const mins = Math.floor(sSec / 60);
+  const rem = sSec - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+}
+
+const POPUP_POOL_SIZE = 10;
+const popupPool = [];
+let popupCursor = 0;
+const _projVec = new THREE.Vector3();
+
+function initPopupPool() {
+  const layer = document.getElementById('fx-popup-layer');
+  if (!layer || popupPool.length) return;
+  for (let i = 0; i < POPUP_POOL_SIZE; i++) {
+    const el = document.createElement('div');
+    el.className = 'fx-popup';
+    layer.appendChild(el);
+    popupPool.push({ el, wx: 0, wy: 0, vy: 1.5, life: 0, maxLife: 0.9, active: false });
+  }
+}
+
+function clearPopups() {
+  for (let i = 0; i < popupPool.length; i++) {
+    popupPool[i].active = false;
+    popupPool[i].el.style.opacity = '0';
+  }
+}
+
+function spawnPopup(wx, wy, label, kind = '') {
+  if (!popupPool.length) initPopupPool();
+  if (!popupPool.length) return;
+  const p = popupPool[popupCursor];
+  popupCursor = (popupCursor + 1) % POPUP_POOL_SIZE;
+  p.wx = wx; p.wy = wy; p.vy = 1.65;
+  p.maxLife = kind === 'combo' ? 1.05 : 0.85;
+  p.life = p.maxLife;
+  p.active = true;
+  p.el.className = 'fx-popup' + (kind ? ' ' + kind : '');
+  p.el.innerHTML = `${POPUP_ICO_PLUS}<span>${label}</span>`;
+  p.el.style.opacity = '1';
+}
+
+function updatePopups(dt) {
+  const halfW = window.innerWidth * 0.5;
+  const halfH = window.innerHeight * 0.5;
+  for (let i = 0; i < popupPool.length; i++) {
+    const p = popupPool[i];
+    if (!p.active) continue;
+    p.life -= dt;
+    if (p.life <= 0) {
+      p.active = false;
+      p.el.style.opacity = '0';
+      continue;
+    }
+    p.wy += p.vy * dt;
+    p.vy *= Math.exp(-2.8 * dt);
+    _projVec.set(p.wx, p.wy, 0).project(gameCamera);
+    const sx = (_projVec.x * halfW) + halfW;
+    const sy = (-_projVec.y * halfH) + halfH;
+    const prog = 1 - p.life / p.maxLife;
+    const sc = prog < 0.16 ? 0.72 + (prog / 0.16) * 0.42 : 1.14 - (prog - 0.16) * 0.24;
+    p.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${sc.toFixed(3)})`;
+    p.el.style.opacity = (p.life < 0.28 ? p.life / 0.28 : 1).toFixed(2);
+  }
+}
+
+function registerComboCollect(wx, wy, baseCoins, labelText) {
+  comboState.count = comboState.timer > 0 ? comboState.count + 1 : 1;
+  comboState.timer = comboState.windowSec;
+  if (comboState.count > comboState.maxCount) comboState.maxCount = comboState.count;
+  const bonusCoins = baseCoins + (comboState.count >= 2 ? comboState.count - 1 : 0);
+  acornCoins += bonusCoins;
+  SFX.combo(comboState.count);
+  const text = comboState.count >= 2 ? `Combo x${comboState.count} (+${bonusCoins})` : (labelText || `+${bonusCoins}`);
+  spawnPopup(wx, wy, text, comboState.count >= 2 ? 'combo' : '');
+  questDirty = true;
+}
 
 // =========================================================================
 // 3. THREE.JS + THREE-NODE PROCEDURAL SHADER ENGINE
@@ -478,6 +606,8 @@ const dynamicObjects = {
   mistRibbons: [],
   windLeaves: [],
   pollenPoints: null,
+  sunGlow: null,
+  trampolines: [],
   acornLight: null,
   burrowLight: null,
   floatingEmote: null,
@@ -504,6 +634,10 @@ const player = {
   stepDustSign: 1,
   squashY: 1.0,
   squashXZ: 1.0,
+  squashYVel: 0,
+  jumpCutAllowed: false,
+  prevVx: 0,
+  accelX: 0,
   runPhase: 0,
   earLag: 0,
   earLagVel: 0,
@@ -536,41 +670,172 @@ const player = {
   parts: {}
 };
 
-// Zero-allocation pooled 3D particle system (eliminates GC stutter on mobile & desktop)
-const PARTICLE_POOL_SIZE = 72;
-const sharedParticleGeo = new THREE.SphereGeometry(0.105, 7, 5);
-let particlePool = [];
-let particleCursor = 0;
+// v21 Zero-allocation 2-draw-call InstancedMesh particle system (dustIM + fxIM)
+const DUST_POOL_SIZE = isMobileViewport() ? 48 : 64;
+const FX_POOL_SIZE   = isMobileViewport() ? 32 : 48;
+const _pDummyMat  = new THREE.Matrix4();
+const _pDummyPos  = new THREE.Vector3();
+const _pDummyQuat = new THREE.Quaternion();
+const _pDummyScl  = new THREE.Vector3();
+const _pDummyEul  = new THREE.Euler();
+const _pDummyCol  = new THREE.Color();
 
-function initParticlePool() {
-  particlePool = [];
-  particleCursor = 0;
-  for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72, metalness: 0.0 });
-    const mesh = new THREE.Mesh(sharedParticleGeo, mat);
-    mesh.visible = false;
-    worldGroup.add(mesh);
-    particlePool.push({ mesh, mat, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.5, active: false });
+// Shared pebble geometry/material (hoisted to prevent per-pebble GPU bloat)
+const sharedPebbleGeo = new THREE.DodecahedronGeometry(0.15, 1);
+const sharedPebbleMat = new THREE.MeshLambertMaterial({ color: '#86827a' });
+sharedPebbleMat.userData.shared = true;
+
+let dustIM = null, fxIM = null;
+let dustPool = [], fxPool = [];
+let dustCursor = 0, fxCursor = 0;
+
+function makePoolArray(count) {
+  const arr = new Array(count);
+  for (let i = 0; i < count; i++) {
+    arr[i] = {
+      active: false, kind: 0,
+      x: 0, y: 0, z: 0,
+      vx: 0, vy: 0, vz: 0,
+      rot: 0, vRot: 0,
+      scale0: 1, scaleEnd: 0.1,
+      grav: 7.5, drag: 1.5,
+      life: 0, maxLife: 0.5
+    };
   }
+  return arr;
 }
 
-function spawnBurst(wx, wy, colorHex, count = 8, speed = 2.6) {
-  if (!particlePool.length) return;
-  for (let i = 0; i < count; i++) {
-    const p = particlePool[particleCursor];
-    particleCursor = (particleCursor + 1) % PARTICLE_POOL_SIZE;
-    p.mat.color.setHex(colorHex);
-    p.mesh.position.set(wx + (Math.random() - 0.5) * 0.36, wy + Math.random() * 0.22, (Math.random() - 0.5) * 0.36);
-    p.mesh.scale.setScalar(1.0);
-    p.mesh.visible = true;
-    const ang = (Math.PI * 2 * i) / count + Math.random() * 0.45;
-    p.vx = Math.cos(ang) * speed * (0.48 + Math.random() * 0.58);
-    p.vy = (0.75 + Math.random() * 1.35) * speed * 0.62;
-    p.vz = Math.sin(ang) * speed * 0.32;
-    p.maxLife = 0.42 + Math.random() * 0.26;
-    p.life = p.maxLife;
-    p.active = true;
+function hideParticleInstance(im, idx) {
+  _pDummyMat.makeScale(0, 0, 0);
+  im.setMatrixAt(idx, _pDummyMat);
+}
+
+function initParticlePool() {
+  const dustGeo = new THREE.PlaneGeometry(0.28, 0.28);
+  const dustMat = new THREE.MeshBasicMaterial({
+    map: PROC_TEX.pollenDot,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false
+  });
+  dustIM = new THREE.InstancedMesh(dustGeo, dustMat, DUST_POOL_SIZE);
+  dustIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  dustIM.frustumCulled = false;
+
+  const fxGeo = new THREE.PlaneGeometry(0.32, 0.32);
+  const fxMat = new THREE.MeshBasicMaterial({
+    map: PROC_TEX.pollenDot,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  fxIM = new THREE.InstancedMesh(fxGeo, fxMat, FX_POOL_SIZE);
+  fxIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  fxIM.frustumCulled = false;
+
+  dustPool = makePoolArray(DUST_POOL_SIZE);
+  fxPool   = makePoolArray(FX_POOL_SIZE);
+  dustCursor = 0;
+  fxCursor = 0;
+
+  for (let i = 0; i < DUST_POOL_SIZE; i++) {
+    hideParticleInstance(dustIM, i);
+    dustIM.setColorAt(i, _pDummyCol.setHex(0xfef3c7));
   }
+  for (let i = 0; i < FX_POOL_SIZE; i++) {
+    hideParticleInstance(fxIM, i);
+    fxIM.setColorAt(i, _pDummyCol.setHex(0xffffff));
+  }
+  dustIM.instanceMatrix.needsUpdate = true;
+  if (dustIM.instanceColor) dustIM.instanceColor.needsUpdate = true;
+  fxIM.instanceMatrix.needsUpdate = true;
+  if (fxIM.instanceColor) fxIM.instanceColor.needsUpdate = true;
+
+  worldGroup.add(dustIM, fxIM);
+}
+
+function spawnBurst(wx, wy, colorHex, count = 8, speed = 2.6, opts) {
+  const isAdditive = !!(opts && opts.additive);
+  const im   = isAdditive ? fxIM : dustIM;
+  const pool = isAdditive ? fxPool : dustPool;
+  const size = isAdditive ? FX_POOL_SIZE : DUST_POOL_SIZE;
+  if (!im || !pool.length) return;
+
+  const grav = (opts && opts.grav !== undefined) ? opts.grav : (isAdditive ? 3.2 : 6.2);
+  const scale0 = (opts && opts.scale0 !== undefined) ? opts.scale0 : (isAdditive ? 0.95 : 0.82);
+  const scaleEnd = (opts && opts.scaleEnd !== undefined) ? opts.scaleEnd : 0.08;
+  const maxLifeBase = (opts && opts.life !== undefined) ? opts.life : 0.40;
+  const isRing = !!(opts && opts.ring);
+
+  _pDummyCol.setHex(colorHex);
+  for (let i = 0; i < count; i++) {
+    const idx = isAdditive ? fxCursor : dustCursor;
+    if (isAdditive) fxCursor = (fxCursor + 1) % size;
+    else dustCursor = (dustCursor + 1) % size;
+
+    const p = pool[idx];
+    const ang = (Math.PI * 2 * i) / Math.max(1, count) + (Math.random() - 0.5) * 0.4;
+    p.active = true;
+    p.kind = isRing ? 1 : 0;
+    p.x = wx + (Math.random() - 0.5) * (isRing ? 0.12 : 0.28);
+    p.y = wy + Math.random() * 0.16;
+    p.z = (Math.random() - 0.5) * 0.28 + 0.12;
+    p.vx = Math.cos(ang) * speed * (isRing ? 1.0 : (0.45 + Math.random() * 0.6));
+    p.vy = isRing ? 0.25 : (0.65 + Math.random() * 1.15) * speed * 0.58;
+    p.vz = Math.sin(ang) * speed * 0.18;
+    p.rot = Math.random() * Math.PI * 2;
+    p.vRot = (Math.random() - 0.5) * 5.0;
+    p.scale0 = scale0;
+    p.scaleEnd = scaleEnd;
+    p.grav = grav;
+    p.drag = isRing ? 4.0 : 2.2;
+    p.maxLife = maxLifeBase + Math.random() * 0.20;
+    p.life = p.maxLife;
+    im.setColorAt(idx, _pDummyCol);
+  }
+  if (im.instanceColor) im.instanceColor.needsUpdate = true;
+}
+
+function updateParticlePools(dt) {
+  const stepOne = (im, pool) => {
+    if (!im) return;
+    let dirty = false;
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (!p.active) continue;
+      dirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        hideParticleInstance(im, i);
+        continue;
+      }
+      const damp = Math.exp(-p.drag * dt);
+      p.vx *= damp;
+      p.vz *= damp;
+      p.vy -= p.grav * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.rot += p.vRot * dt;
+
+      const tNorm = 1.0 - (p.life / p.maxLife);
+      const sc = p.scale0 + (p.scaleEnd - p.scale0) * tNorm;
+      _pDummyPos.set(p.x, p.y, p.z);
+      _pDummyEul.set(0, 0, p.rot);
+      _pDummyQuat.setFromEuler(_pDummyEul);
+      if (p.kind === 1) _pDummyScl.set(sc * 1.45, sc * 0.45, 1);
+      else _pDummyScl.set(sc, sc, 1);
+      _pDummyMat.compose(_pDummyPos, _pDummyQuat, _pDummyScl);
+      im.setMatrixAt(i, _pDummyMat);
+    }
+    if (dirty) im.instanceMatrix.needsUpdate = true;
+  };
+  stepOne(dustIM, dustPool);
+  stepOne(fxIM, fxPool);
 }
 
 const keys = { left: false, right: false, up: false, shift: false };
@@ -1040,24 +1305,73 @@ function buildMeadowBackdrop(level) {
     dynamicObjects.godRays.push(ray);
   }
 
-  // Soft glowing circular golden meadow pollen motes (uses radial glow map — zero square pixels!)
+  // Warm sunlit horizon glow behind distant rolling ridge (1 draw call, zero FBM)
+  const sunGlowMat = new THREE.MeshBasicMaterial({
+    map: PROC_TEX.pollenDot,
+    color: shaderState.sunset ? 0xffb36b : 0xfff3c4,
+    transparent: true,
+    opacity: shaderState.sunset ? 0.34 : 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false
+  });
+  const sunGlow = new THREE.Mesh(new THREE.PlaneGeometry(38, 22), sunGlowMat);
+  sunGlow.position.set(worldW * 0.62, 11.5, -52);
+  sunGlow.renderOrder = -1;
+  worldGroup.add(sunGlow);
+  dynamicObjects.sunGlow = sunGlow;
+
+  // Vertex-animated glowing golden meadow pollen motes (1 draw call, 0 JS updates per frame)
   const moteCount = isMobileViewport() ? 48 : 96;
   const motePos = new Float32Array(moteCount * 3);
+  const motePhase = new Float32Array(moteCount);
+  const moteSpeed = new Float32Array(moteCount);
   for (let i = 0; i < moteCount; i++) {
     motePos[i * 3] = Math.random() * (worldW + 12) - 4;
     motePos[i * 3 + 1] = Math.random() * 13 + 0.8;
     motePos[i * 3 + 2] = (Math.random() - 0.5) * 8 - 1.5;
+    motePhase[i] = Math.random() * 6.28318;
+    moteSpeed[i] = 0.55 + Math.random() * 0.75;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-  const moteMat = new THREE.PointsMaterial({
-    map: PROC_TEX.pollenDot,
-    color: '#fff6c4',
-    size: 0.20,
+  moteGeo.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
+  moteGeo.setAttribute('aSpeed', new THREE.BufferAttribute(moteSpeed, 1));
+  const moteMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.58,
+    depthWrite: false,
     blending: THREE.AdditiveBlending,
-    depthWrite: false
+    uniforms: {
+      uMap: { value: PROC_TEX.pollenDot },
+      uTime: skyUniforms.uTime,
+      uColor: { value: new THREE.Color(shaderState.sunset ? '#ffd9a8' : '#fff4be') },
+      uSize: { value: isMobileViewport() ? 18.0 : 24.0 }
+    },
+    vertexShader: `
+      attribute float aPhase;
+      attribute float aSpeed;
+      uniform float uTime;
+      uniform float uSize;
+      varying float vTwinkle;
+      void main() {
+        vec3 p = position;
+        p.x += sin(uTime * 0.42 * aSpeed + aPhase) * 0.55;
+        p.y += sin(uTime * 0.65 * aSpeed + aPhase * 1.7) * 0.35;
+        vTwinkle = 0.45 + 0.55 * sin(uTime * 1.8 * aSpeed + aPhase * 2.3);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = clamp(uSize * (14.0 / max(1.0, -mv.z)), 2.0, 28.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform vec3 uColor;
+      varying float vTwinkle;
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        gl_FragColor = vec4(uColor, tex.a * vTwinkle * 0.62);
+      }
+    `
   });
   const pollen = new THREE.Points(moteGeo, moteMat);
   worldGroup.add(pollen);
@@ -1255,12 +1569,12 @@ function createPlatformMesh(p, levelH) {
         const tiltZ = (hash2(cl * 7 + b, platSeed, 59) - 0.5) * 0.22;
         tuftSpecs.push({ fx, fz, sc, ry, tiltX, tiltZ });
       }
-      // Occasional natural mossy pebble beside a clump
+      // Occasional natural mossy pebble beside a clump (reuses hoisted shared geo/mat)
       if (hash2(cl, platSeed + 17, 61) > 0.62) {
-        const stoneMat = new THREE.MeshLambertMaterial({ color: '#86827a' });
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13 + hash2(cl, 2, 67) * 0.08, 1), stoneMat);
+        const pScale = 0.85 + hash2(cl, 2, 67) * 0.52;
+        const rock = new THREE.Mesh(sharedPebbleGeo, sharedPebbleMat);
         rock.position.set(cx + (hash2(cl, 3, 71) - 0.5) * 0.4, h * 0.5 + 0.04, cz - sideBias * 0.12);
-        rock.scale.set(1.2 + hash2(cl, 4, 73) * 0.5, 0.48 + hash2(cl, 5, 79) * 0.25, 0.9 + hash2(cl, 6, 83) * 0.4);
+        rock.scale.set((1.2 + hash2(cl, 4, 73) * 0.5) * pScale, (0.48 + hash2(cl, 5, 79) * 0.25) * pScale, (0.9 + hash2(cl, 6, 83) * 0.4) * pScale);
         rock.rotation.y = hash2(cl, 7, 89) * Math.PI;
         group.add(rock);
       }
@@ -1268,6 +1582,23 @@ function createPlatformMesh(p, levelH) {
     const grassCardMat = new THREE.MeshLambertMaterial({
       map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
     });
+    grassCardMat.onBeforeCompile = function (shader) {
+      shader.uniforms.uWindTime = skyUniforms.uTime;
+      shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float _tip = clamp((transformed.y + 0.27) / 0.54, 0.0, 1.0);
+        _tip = _tip * _tip;
+        float _instPhase = 0.0;
+        #ifdef USE_INSTANCING
+          _instPhase = instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.85;
+        #endif
+        float _sway = sin(uWindTime * 1.9 + _instPhase) * 0.065
+                    + sin(uWindTime * 3.7 + _instPhase * 1.6) * 0.022;
+        transformed.x += _sway * _tip;`
+      );
+    };
     const tuftGeo = new THREE.PlaneGeometry(0.76, 0.54);
     const tuftIM = new THREE.InstancedMesh(tuftGeo, grassCardMat, tuftSpecs.length * 2);
     const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler(), _tc = new THREE.Color();
@@ -1297,6 +1628,10 @@ function createPlatformMesh(p, levelH) {
       const tramp = cloneScultaModel('trampoline', 1.15);
       tramp.position.set(0, h / 2 - 0.05, 0);
       group.add(tramp);
+      dynamicObjects.trampolines.push({
+        platform: p, mesh: tramp, baseY: tramp.position.y,
+        baseScale: 1.15, comp: 0, vel: 0
+      });
     }
   }
 
@@ -1304,17 +1639,46 @@ function createPlatformMesh(p, levelH) {
   return group;
 }
 
+function disposeObjectTree(root) {
+  root.traverse((obj) => {
+    if (obj.geometry && obj.geometry !== sharedPebbleGeo) {
+      obj.geometry.dispose();
+    }
+    if (!obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m || (m.userData && m.userData.shared)) continue;
+      if (m.map && m.map.userData && m.map.userData.isClone) m.map.dispose();
+      if (m.normalMap && m.normalMap.userData && m.normalMap.userData.isClone) m.normalMap.dispose();
+      if (m.roughnessMap && m.roughnessMap.userData && m.roughnessMap.userData.isClone) m.roughnessMap.dispose();
+      m.dispose();
+    }
+  });
+}
+
 function clearWorld() {
   while (worldGroup.children.length > 0) {
-    worldGroup.remove(worldGroup.children[0]);
+    const child = worldGroup.children[0];
+    disposeObjectTree(child);
+    worldGroup.remove(child);
   }
   shamanPlatforms = [];
   dynamicObjects.markers = [];
   dynamicObjects.farmPlots = [];
   dynamicObjects.shamanMeshes = [];
+  dynamicObjects.trampolines = [];
   dynamicObjects.vineMesh = null;
   dynamicObjects.acornMesh = null;
   dynamicObjects.burrowMesh = null;
+  dynamicObjects.contactShadow = null;
+  dynamicObjects.sunGlow = null;
+  dynamicObjects.pollenPoints = null;
+  dustIM = null;
+  fxIM = null;
+  dustPool = [];
+  fxPool = [];
+  clearPopups();
 }
 
 function loadLevel(levelId) {
@@ -1331,9 +1695,20 @@ function loadLevel(levelId) {
   // Reset player state
   const spX = activeLevel.spawn.x;
   const spY = activeLevel.spawn.y - 2;
+  levelTime = 0;
+  lastTimerStr = '';
+  comboState.count = 0;
+  comboState.maxCount = 1;
+  comboState.timer = 0;
+  questDirty = true;
+  const timerEl = document.getElementById('timer-num');
+  if (timerEl) timerEl.textContent = '00:00.0';
+
   Object.assign(player, {
     x: spX, y: spY, prevX: spX, prevY: spY,
-    vx: 0, vy: 0, facing: 1, grounded: false, wasGrounded: false, onSurface: 'grass',
+    vx: 0, vy: 0, prevVx: 0, accelX: 0, facing: 1, grounded: false, wasGrounded: false, onSurface: 'grass',
+    coyoteTimer: 0, jumpBufferTimer: 0, rollCooldown: 0, jumpCutAllowed: false,
+    squashY: 1.0, squashXZ: 1.0, squashYVel: 0, camShake: 0, earLag: 0, earLagVel: 0,
     wallDir: 0, rolling: 0, rollAngle: 0, prevRollAngle: 0, rollDir: 1,
     bodyPitch: 0, bodyRoll: 0, headPitch: 0, headYaw: 0,
     camAnchorY: spY, camVelX: 0, camVelY: 0, camVelZ: 0, camLookX: 0,
@@ -1554,6 +1929,25 @@ function triggerVictory() {
   const nextId = order[(idx + 1) % order.length];
   const nextLvl = LEVELS[nextId];
 
+  const par = LEVEL_PAR_TIMES[currentLevelId] || [20, 35];
+  const stars = levelTime <= par[0] ? 3 : (levelTime <= par[1] ? 2 : 1);
+  const rec = saveRecord(currentLevelId, levelTime, stars);
+  const starsEl = document.getElementById('victory-stars');
+  if (starsEl) {
+    starsEl.innerHTML =
+      (stars >= 1 ? STAR_SVG_FULL : STAR_SVG_EMPTY) +
+      (stars >= 2 ? STAR_SVG_FULL : STAR_SVG_EMPTY) +
+      (stars >= 3 ? STAR_SVG_FULL : STAR_SVG_EMPTY);
+  }
+  const vtEl = document.getElementById('victory-time');
+  const vbEl = document.getElementById('victory-best');
+  const vcEl = document.getElementById('victory-combo');
+  const pbEl = document.getElementById('victory-pb-badge');
+  if (vtEl) vtEl.textContent = formatTime(levelTime);
+  if (vbEl) vbEl.textContent = formatTime(rec.bestTime);
+  if (vcEl) vcEl.textContent = `x${comboState.maxCount}`;
+  if (pbEl) pbEl.classList.toggle('hidden', !rec.isNewBest);
+
   document.getElementById('victory-title').textContent = `${activeLevel.name} Complete!`;
   document.getElementById('victory-body').textContent = `You earned +25 Acorn Coins! Ready for ${nextLvl.name}: ${nextLvl.theme}?`;
   document.getElementById('btn-next-level').textContent = `Next: ${nextLvl.theme}`;
@@ -1564,10 +1958,59 @@ function triggerVictory() {
 // =========================================================================
 // 7. PHYSICS STEP (Authentic Animalia surfaces: Grass, Ice, Spring, Chocolate, Wall-Jump, Vine)
 // =========================================================================
+var PHYS = {
+  coyoteTime: 0.11,
+  jumpBufferTime: 0.12,
+  jumpVel: -590,
+  jumpCutMul: 0.50,
+  jumpCutMinVy: -200,
+  apexVyThreshold: 125,
+  apexGravMul: 0.58,
+  riseGrav: 1360,
+  fallGrav: 1840,
+  wallSlideGrav: 480,
+  maxFallSpeed: 880,
+  groundAccel: 2650,
+  airAccel: 1580,
+  apexAirAccel: 1860,
+  iceAccel: 520,
+  turnBoostGround: 2.35,
+  turnBoostAir: 1.55,
+  turnBoostIce: 1.15,
+  ledgeSnapPx: 10,
+  rollJumpCarry: 1.16
+};
+
+var SQ = { stiffness: 210, damping: 16.5, minY: 0.62, maxY: 1.38 };
+var _cachedHeroId = null;
+var _cachedHeroSpec = null;
+function getActiveHeroSpec() {
+  if (_cachedHeroId !== selectedHeroId || !_cachedHeroSpec) {
+    _cachedHeroId = selectedHeroId;
+    _cachedHeroSpec = MODEL_CATALOG.find(m => m.id === selectedHeroId) || MODEL_CATALOG[0];
+  }
+  return _cachedHeroSpec;
+}
+
+function triggerSquash(targetY, velY = 0) {
+  player.squashY = Math.max(SQ.minY, Math.min(SQ.maxY, targetY));
+  player.squashYVel = velY;
+  player.squashXZ = 1 / Math.sqrt(player.squashY);
+}
+
+function addCamShake(amount) {
+  player.camShake = Math.min(0.32, Math.max(player.camShake, amount));
+}
+
 function stepPhysics(dt, time) {
-  const heroSpec = MODEL_CATALOG.find(m => m.id === selectedHeroId) || MODEL_CATALOG[0];
+  const heroSpec = getActiveHeroSpec();
   const speedMul = heroSpec.speedMul || 1;
   const jumpMul = heroSpec.jumpMul || 1;
+  if (!player.levelComplete) levelTime += dt;
+  if (comboState.timer > 0) {
+    comboState.timer = Math.max(0, comboState.timer - dt);
+    if (comboState.timer === 0) comboState.count = 0;
+  }
 
   // Vine swinging
   if (player.onVine) {
@@ -1598,37 +2041,51 @@ function stepPhysics(dt, time) {
   if (player.rollCooldown > 0) player.rollCooldown -= dt;
   player.wasGrounded = player.grounded;
 
-  // Horizontal acceleration with organic surface traction, apex air-control boost & snappy turnaround
+  // v21 Precision horizontal acceleration, skid bite & ice separation
+  player.prevVx = player.vx;
   const isIce = player.grounded && player.onSurface === 'ice';
   const isChoc = player.grounded && player.onSurface === 'chocolate';
-  const nearApex = !player.grounded && Math.abs(player.vy) < 115;
+  const nearApex = !player.grounded && Math.abs(player.vy) < PHYS.apexVyThreshold;
   const maxSpeed = (isChoc ? 195 : 330) * speedMul * (player.rolling > 0 ? 1.48 : 1);
-  const baseAccel = isIce ? 500 : (player.grounded ? 2450 : (nearApex ? 1720 : 1480));
+  const baseAccel = isIce
+    ? PHYS.iceAccel
+    : (player.grounded ? PHYS.groundAccel : (nearApex ? PHYS.apexAirAccel : PHYS.airAccel));
+  const turnBoost = isIce
+    ? PHYS.turnBoostIce
+    : (player.grounded ? PHYS.turnBoostGround : PHYS.turnBoostAir);
 
   if (player.rolling > 0) {
-    // Organic momentum roll envelope: strong forward tuck lunge that eases smoothly into stride on uncoil
     const prog = 1 - (player.rolling / player.rollDuration);
     const rollSpeedEnvelope = prog < 0.72
       ? (465 * speedMul * (isChoc ? 0.72 : 1.0) * (1.0 - prog * 0.22))
       : (320 * speedMul * (isChoc ? 0.72 : 1.0));
     const desiredRollVx = player.rollDir * rollSpeedEnvelope;
-    player.vx += (desiredRollVx - player.vx) * Math.min(1, dt * 14);
+    player.vx += (desiredRollVx - player.vx) * Math.min(1, dt * 15);
     player.facing = player.rollDir;
   } else if (keys.left) {
-    const turnBoost = player.vx > 20 ? 1.9 : 1.0;
-    player.vx = Math.max(-maxSpeed, player.vx - baseAccel * turnBoost * dt);
+    const reversing = player.vx > 20;
+    if (reversing && player.grounded && !isIce && player.vx > 180) {
+      player.vx -= 42;
+      triggerSquash(0.92, -0.6);
+    }
+    player.vx = Math.max(-maxSpeed, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
     player.facing = -1;
     if (player.grounded) player.walkLeftSec += dt;
   } else if (keys.right) {
-    const turnBoost = player.vx < -20 ? 1.9 : 1.0;
-    player.vx = Math.min(maxSpeed, player.vx + baseAccel * turnBoost * dt);
+    const reversing = player.vx < -20;
+    if (reversing && player.grounded && !isIce && player.vx < -180) {
+      player.vx += 42;
+      triggerSquash(0.92, -0.6);
+    }
+    player.vx = Math.min(maxSpeed, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
     player.facing = 1;
     if (player.grounded) player.walkRightSec += dt;
   } else {
-    const drag = isIce ? Math.pow(0.26, dt) : (player.grounded ? Math.pow(0.0005, dt) : Math.pow(0.20, dt));
+    const drag = isIce ? Math.pow(0.28, dt) : (player.grounded ? Math.pow(0.00035, dt) : Math.pow(0.18, dt));
     player.vx *= drag;
     if (Math.abs(player.vx) < 5) player.vx = 0;
   }
+  player.accelX = (player.vx - player.prevVx) / dt;
 
   if (player.rolling > 0) {
     player.rolling = Math.max(0, player.rolling - dt);
@@ -1661,20 +2118,23 @@ function stepPhysics(dt, time) {
     player.rollAngle = 0;
   }
 
-  // Gravity with expressive apex hang-time + snappier fall curve + controlled wall slide
+  // v21 Gravity with apex hang-time softening + snappier fall curve + controlled wall slide
   const falling = player.vy > 0;
-  let grav = (player.wallDir !== 0 && falling) ? 510 : (falling ? 1620 : 1320);
-  if (nearApex && player.wallDir === 0) grav *= 0.68;
-  player.vy = Math.min(860, player.vy + grav * dt);
+  let grav = (player.wallDir !== 0 && falling)
+    ? PHYS.wallSlideGrav
+    : (falling ? PHYS.fallGrav : PHYS.riseGrav);
+  if (nearApex && player.wallDir === 0) grav *= PHYS.apexGravMul;
+  player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
 
-  // Move X & resolve wall collisions (zero-allocation cached platform list)
+  // Move X & resolve wall collisions with 10px top-ledge corner forgiveness
   const allPlatforms = cachedPlatforms;
   player.x += player.vx * dt;
   player.x = Math.max(20, Math.min(activeLevel.width - 20, player.x));
   player.wallDir = 0;
 
-  for (const p of allPlatforms) {
-    if (player.y > p.y + 4 && player.y - player.h < p.y + p.h - 4) {
+  for (let pi = 0; pi < allPlatforms.length; pi++) {
+    const p = allPlatforms[pi];
+    if (player.y > p.y + PHYS.ledgeSnapPx && player.y - player.h < p.y + p.h - 4) {
       if (player.x + player.w / 2 > p.x && player.x - player.w / 2 < p.x + p.w) {
         if (player.vx > 0) {
           player.x = p.x - player.w / 2;
@@ -1695,37 +2155,52 @@ function stepPhysics(dt, time) {
   player.y += player.vy * dt;
   player.grounded = false;
 
-  for (const p of allPlatforms) {
+  for (let pi = 0; pi < allPlatforms.length; pi++) {
+    const p = allPlatforms[pi];
     if (player.x + player.w / 2 > p.x + 2 && player.x - player.w / 2 < p.x + p.w - 2) {
       if (player.vy >= 0 && prevY <= p.y + 12 && player.y >= p.y) {
         player.y = p.y;
         player.grounded = true;
-        player.coyoteTimer = 0.13;
+        player.coyoteTimer = PHYS.coyoteTime;
         player.onSurface = p.kind;
-        player.touchedSurfaces.add(p.kind);
+        if (!player.touchedSurfaces.has(p.kind)) {
+          player.touchedSurfaces.add(p.kind);
+          questDirty = true;
+        }
 
         if (p.kind === 'spring') {
           player.vy = -790 * jumpMul;
           player.grounded = false;
           player.coyoteTimer = 0;
-          player.squashY = 1.28;
-          player.squashXZ = 0.82;
-          SFX.bounce();
-          spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xc084fc, 10, 3.4);
+          player.jumpCutAllowed = false;
+          triggerSquash(1.30, 2.2);
+          addCamShake(0.20);
+          SFX.bouncePunch();
+          const wx = toWX(player.x), wy = toWY(player.y, activeLevel.height);
+          spawnBurst(wx, wy + 0.08, 0xc084fc, 8, 2.8, { additive: true, ring: true, grav: 0.4, scale0: 0.9, scaleEnd: 1.85, life: 0.34 });
+          spawnBurst(wx, wy + 0.14, 0xf5d0fe, 8, 3.6, { additive: true, grav: 4.5, scale0: 0.8, scaleEnd: 0.05, life: 0.42 });
+          spawnPopup(wx, wy + 1.0, 'BOUNCE', 'spring');
+          for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
+            const tr = dynamicObjects.trampolines[ti];
+            if (tr.platform === p) { tr.comp = 0.42; tr.vel = -2.4; break; }
+          }
         } else {
-          if (!player.wasGrounded && prevVy > 150) {
-            const impact = Math.min(1, (prevVy - 150) / 560);
-            player.squashY = 0.86 - impact * 0.16;
-            player.squashXZ = 1.08 + impact * 0.14;
-            player.earLagVel -= 3.5 + impact * 5.0;
-            player.camShake = Math.max(player.camShake, impact * 0.16);
-            spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.04, 0xf1f5f9, 5 + Math.round(impact * 5), 1.6 + impact * 1.4);
+          if (!player.wasGrounded && prevVy > 140) {
+            const impact = Math.min(1, (prevVy - 140) / 560);
+            triggerSquash(0.84 - impact * 0.19, -2.0 - impact * 2.5);
+            player.earLagVel -= 4.0 + impact * 6.0;
+            addCamShake(impact * 0.18);
+            SFX.land(impact);
+            spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.05, 0xe7d8c0, 5 + Math.round(impact * 5), 1.6 + impact * 1.4, { grav: 4.2, scale0: 0.75 + impact * 0.4, scaleEnd: 0.05, life: 0.38 });
           }
           player.vy = 0;
+          player.jumpCutAllowed = false;
         }
       } else if (player.vy < 0 && prevY - player.h >= p.y + p.h - 10 && player.y - player.h <= p.y + p.h) {
         player.y = p.y + p.h + player.h;
         player.vy = 0;
+        triggerSquash(0.88, -1.2);
+        addCamShake(0.06);
       }
     }
   }
@@ -1759,27 +2234,32 @@ function stepPhysics(dt, time) {
   }
 
   // Check Jump Target Markers
-  for (const m of dynamicObjects.markers) {
+  for (let mi = 0; mi < dynamicObjects.markers.length; mi++) {
+    const m = dynamicObjects.markers[mi];
     if (player.grounded && Math.abs(player.y - m.data.y) < 12 && Math.abs(player.x - m.data.x) <= m.data.radius) {
       if (!player.landedMarkers.has(m.data.id)) {
         player.landedMarkers.add(m.data.id);
         m.mesh.material.color.set('#22c55e');
         m.mesh.material.emissive.set('#16a34a');
-        SFX.emote();
+        const mx = toWX(m.data.x), my = toWY(m.data.y, activeLevel.height);
+        spawnBurst(mx, my + 0.18, 0x4ade80, 10, 2.8, { additive: true, grav: 2.0, scale0: 0.9, scaleEnd: 0.05, life: 0.45 });
+        registerComboCollect(mx, my + 0.9, 1, '+1');
         updateQuestUI();
       }
     }
   }
 
   // Check Farm Plots (Tutorial 04)
-  for (const fp of dynamicObjects.farmPlots) {
+  for (let fi = 0; fi < dynamicObjects.farmPlots.length; fi++) {
+    const fp = dynamicObjects.farmPlots[fi];
     if (!fp.planted && player.grounded && Math.abs(player.x - fp.x) < 42) {
       fp.planted = true;
       player.plantedCount++;
-      acornCoins += 5;
-      SFX.plant();
+      const fx = toWX(fp.x), fy = toWY(fp.y, activeLevel.height);
+      spawnBurst(fx, fy + 0.25, 0xfde047, 10, 2.9, { additive: true, grav: 2.2, scale0: 0.95, scaleEnd: 0.05, life: 0.50 });
+      registerComboCollect(fx, fy + 0.9, 5, '+5');
       const sprout = cloneScultaModel('acorn', 0.55);
-      sprout.position.set(toWX(fp.x), toWY(fp.y, activeLevel.height) + 0.15, 0);
+      sprout.position.set(fx, fy + 0.15, 0);
       worldGroup.add(sprout);
       fp.sprout = sprout;
       updateQuestUI();
@@ -1791,7 +2271,11 @@ function stepPhysics(dt, time) {
   if (activeLevel.acorn && !player.hasAcorn && dynamicObjects.acornMesh) {
     if (Math.hypot(player.x - activeLevel.acorn.x, (player.y - 24) - activeLevel.acorn.y) < 52) {
       player.hasAcorn = true;
-      SFX.acorn();
+      const ax = toWX(activeLevel.acorn.x), ay = toWY(activeLevel.acorn.y, activeLevel.height);
+      spawnBurst(ax, ay + 0.25, 0xfbbf24, 14, 3.4, { additive: true, grav: 1.6, scale0: 1.1, scaleEnd: 0.05, life: 0.58 });
+      addCamShake(0.11);
+      triggerSquash(1.14, 1.0);
+      registerComboCollect(ax, ay + 1.0, 10, 'Acorn +10');
       showToast('Golden Acorn collected! Bring it to the Burrow!');
       updateQuestUI();
     }
@@ -1806,41 +2290,51 @@ function stepPhysics(dt, time) {
 }
 
 function executeJumpImpulse() {
-  const heroSpec = MODEL_CATALOG.find(m => m.id === selectedHeroId) || MODEL_CATALOG[0];
+  const heroSpec = getActiveHeroSpec();
   const jumpMul = heroSpec.jumpMul || 1;
-  player.vy = -585 * jumpMul;
+  if (player.rolling > 0) {
+    player.vx = Math.sign(player.vx || player.facing) * Math.min(420, Math.abs(player.vx) * PHYS.rollJumpCarry);
+    player.rolling = 0;
+    player.rollAngle = 0;
+    player.prevRollAngle = 0;
+  }
+  player.vy = PHYS.jumpVel * jumpMul;
   player.grounded = false;
   player.coyoteTimer = 0;
-  player.squashY = 1.22;
-  player.squashXZ = 0.86;
+  player.jumpCutAllowed = true;
+  triggerSquash(1.24, 1.8);
+  player.earLagVel += 3.2;
   SFX.jump();
-  spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xfef3c7, 6, 2.2);
+  spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xfef3c7, 6, 2.2, { grav: 4.5, scale0: 0.78, scaleEnd: 0.06, life: 0.36 });
 }
 
 function performJump() {
   ensureAudio();
-  const heroSpec = MODEL_CATALOG.find(m => m.id === selectedHeroId) || MODEL_CATALOG[0];
+  const heroSpec = getActiveHeroSpec();
   const jumpMul = heroSpec.jumpMul || 1;
   if (player.grounded || player.coyoteTimer > 0) {
     executeJumpImpulse();
   } else if (player.wallDir !== 0) {
     player.vy = -565 * jumpMul;
-    player.vx = -player.wallDir * 355;
+    player.vx = -player.wallDir * 365;
     player.facing = -player.wallDir;
+    player.coyoteTimer = 0;
+    player.jumpCutAllowed = true;
     player.wallJumped = true;
-    player.squashY = 1.2;
-    player.squashXZ = 0.88;
+    triggerSquash(1.22, 1.5);
     SFX.jump();
     spawnBurst(toWX(player.x), toWY(player.y - 24, activeLevel.height), 0xffffff, 7, 2.4);
+    questDirty = true;
     updateQuestUI();
   } else {
-    player.jumpBufferTimer = 0.13;
+    player.jumpBufferTimer = PHYS.jumpBufferTime;
   }
 }
 
 function releaseJump() {
-  if (player.vy < -210) {
-    player.vy *= 0.54;
+  if (player.jumpCutAllowed && player.vy < PHYS.jumpCutMinVy) {
+    player.vy *= PHYS.jumpCutMul;
+    player.jumpCutAllowed = false;
   }
 }
 
@@ -1995,11 +2489,19 @@ function applyNodeGraphParams() {
   gameScene.fog.density = 0.002 + shaderState.fog * 0.022;
   studioScene.fog.density = 0.002 + shaderState.fog * 0.024;
 
-  for (const ray of dynamicObjects.godRays) {
+  for (let i = 0; i < dynamicObjects.godRays.length; i++) {
+    const ray = dynamicObjects.godRays[i];
     if (ray.material && ray.material.uniforms) {
       ray.material.uniforms.uColor.value.set(shaderState.sunset ? '#fdba74' : '#fef08a');
       ray.material.uniforms.uOpacity.value = 0.022 + shaderState.fog * 0.045;
     }
+  }
+  if (dynamicObjects.sunGlow && dynamicObjects.sunGlow.material) {
+    dynamicObjects.sunGlow.material.color.set(shaderState.sunset ? '#ffb36b' : '#fff3c4');
+    dynamicObjects.sunGlow.material.opacity = shaderState.sunset ? 0.34 : 0.22;
+  }
+  if (dynamicObjects.pollenPoints && dynamicObjects.pollenPoints.material && dynamicObjects.pollenPoints.material.uniforms) {
+    dynamicObjects.pollenPoints.material.uniforms.uColor.value.set(shaderState.sunset ? '#ffd9a8' : '#fff4be');
   }
 
   for (const root of [studioPivot, worldGroup]) {
@@ -2119,15 +2621,48 @@ document.getElementById('btn-sunset').addEventListener('click', (e) => {
   applyNodeGraphParams();
 });
 
-// Touch / On-screen pad bindings
+// Touch / On-screen pad bindings (v21 multi-touch pointer capture + blur/visibility safety)
+function resetAllControls() {
+  keys.left = false;
+  keys.right = false;
+  keys.up = false;
+  keys.shift = false;
+  physicsAcc = 0;
+  ['pad-left', 'pad-right', 'pad-jump', 'pad-roll'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('pressed');
+  });
+}
+window.addEventListener('blur', resetAllControls);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetAllControls();
+});
+
 function bindHoldBtn(id, onDown, onUp) {
   const el = document.getElementById(id);
-  const start = (e) => { e.preventDefault(); el.classList.add('pressed'); onDown(); };
-  const end = (e) => { e.preventDefault(); el.classList.remove('pressed'); if (onUp) onUp(); };
-  el.addEventListener('pointerdown', start);
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointerleave', end);
-  el.addEventListener('pointercancel', end);
+  const activeIds = new Set();
+  const start = (e) => {
+    e.preventDefault();
+    if (el.setPointerCapture) {
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    const wasEmpty = activeIds.size === 0;
+    activeIds.add(e.pointerId);
+    el.classList.add('pressed');
+    if (wasEmpty) onDown();
+  };
+  const end = (e) => {
+    e.preventDefault();
+    if (!activeIds.delete(e.pointerId)) return;
+    if (activeIds.size === 0) {
+      el.classList.remove('pressed');
+      if (onUp) onUp();
+    }
+  };
+  el.addEventListener('pointerdown', start, { passive: false });
+  el.addEventListener('pointerup', end, { passive: false });
+  el.addEventListener('pointercancel', end, { passive: false });
+  el.addEventListener('lostpointercapture', end, { passive: false });
 }
 
 bindHoldBtn('pad-left', () => { keys.left = true; }, () => { keys.left = false; });
@@ -2188,10 +2723,35 @@ const FIXED_DT = 1 / 120;
 let physicsAcc = 0;
 let simTime = 0;
 
+var _lastSunX = Infinity, _lastSunY = Infinity, _lastSunEl = -1;
+var _perf = {
+  emaMs: 16.6,
+  sampleAcc: 0,
+  curDpr: Math.min(window.devicePixelRatio || 1, isMobileViewport() ? 1.15 : 1.75)
+};
+
+function stepAdaptiveDpr(rawDtMs) {
+  _perf.emaMs = _perf.emaMs * 0.9 + Math.min(50, rawDtMs) * 0.1;
+  _perf.sampleAcc += rawDtMs;
+  if (_perf.sampleAcc < 1200) return;
+  _perf.sampleAcc = 0;
+  const maxDpr = Math.min(window.devicePixelRatio || 1, isMobileViewport() ? 1.15 : 1.75);
+  let next = _perf.curDpr;
+  if (_perf.emaMs > 23.5 && next > 0.75) next = Math.max(0.75, +(next - 0.15).toFixed(2));
+  else if (_perf.emaMs < 15.0 && next < maxDpr) next = Math.min(maxDpr, +(next + 0.1).toFixed(2));
+  if (next !== _perf.curDpr) {
+    _perf.curDpr = next;
+    renderer.setPixelRatio(next);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+}
+
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, Math.max(0.0001, (now - lastTime) / 1000));
+  const rawDtMs = Math.max(0.1, now - lastTime);
+  const dt = Math.min(0.05, rawDtMs / 1000);
   lastTime = now;
+  stepAdaptiveDpr(rawDtMs);
   const t = now * 0.001;
   skyUniforms.uTime.value = t;
 
@@ -2218,14 +2778,17 @@ function animate(now) {
     const targetX = toWX(renderPxX);
     const targetY = toWY(renderPxY, activeLevel.height);
 
-    // Keep tight directional sun shadow frustum locked onto player for razor-sharp shadows
+    // Dirty-gated directional sun shadow frustum (avoids redundant matrix updates when idle)
     if (gameLights && gameLights.sun) {
-      const sunElRad = shaderState.sunElev * Math.PI / 180;
-      const sx = Math.cos(sunElRad) * 18;
-      const sy = Math.max(8, Math.sin(sunElRad) * 24);
-      gameLights.sun.position.set(targetX + sx, targetY + sy, 14);
-      gameLights.sun.target.position.set(targetX, targetY, 0);
-      gameLights.sun.target.updateMatrixWorld();
+      if (Math.abs(targetX - _lastSunX) > 0.08 || Math.abs(targetY - _lastSunY) > 0.08 || shaderState.sunElev !== _lastSunEl) {
+        _lastSunX = targetX; _lastSunY = targetY; _lastSunEl = shaderState.sunElev;
+        const sunElRad = shaderState.sunElev * Math.PI / 180;
+        const sx = Math.cos(sunElRad) * 18;
+        const sy = Math.max(8, Math.sin(sunElRad) * 24);
+        gameLights.sun.position.set(targetX + sx, targetY + sy, 14);
+        gameLights.sun.target.position.set(targetX, targetY, 0);
+        gameLights.sun.target.updateMatrixWorld();
+      }
     }
 
     // Natural Articulated Character Animation (Zero-Slide Velocity-Coupled Gait + Spring Secondary Motion)
@@ -2239,27 +2802,40 @@ function animate(now) {
       const isMoving = player.grounded && !isRolling && (speedRatio > 0.03 || moveInput);
       const isSkidding = player.grounded && !isRolling && ((keys.left && player.vx > 80) || (keys.right && player.vx < -80));
 
-      // True ground-locked stride cadence (eliminates ice-skating/sliding & triggers on frame 1 of input!)
+      // True ground-locked stride cadence + alternating footstep dust & SFX.step
       if (isMoving) {
         const prevSin = Math.sin(player.runPhase);
         const effectiveSpeed = Math.max(absVx, moveInput ? 150 : 0);
         player.runPhase = (player.runPhase + effectiveSpeed * dt * 0.064) % (Math.PI * 2);
         const curSin = Math.sin(player.runPhase);
-        if (speedRatio > 0.35 && ((prevSin < 0 && curSin >= 0) || (prevSin > 0 && curSin <= 0))) {
-          spawnBurst(targetX, targetY + 0.03, 0xe7e5e4, 1, 0.90);
+        const crossedUp = prevSin < 0 && curSin >= 0;
+        const crossedDown = prevSin > 0 && curSin <= 0;
+        if (speedRatio > 0.32 && (crossedUp || crossedDown)) {
+          const footSign = crossedUp ? 1 : -1;
+          player.stepDustSign = footSign;
+          spawnBurst(targetX + footSign * 0.14, targetY + 0.03, player.onSurface === 'ice' ? 0xe0f2fe : 0xeadcc6, 2, 0.95, { grav: 4.5, scale0: 0.55, scaleEnd: 0.05, life: 0.32 });
+          if (player.onSurface !== 'ice') SFX.step(footSign > 0 ? 1.0 : 0.92);
         }
       }
       if (isSkidding && Math.random() < Math.min(0.45, dt * 22)) {
-        spawnBurst(targetX + player.facing * 0.25, targetY + 0.04, 0xf1f5f9, 2, 1.25);
+        spawnBurst(targetX + player.facing * 0.25, targetY + 0.04, 0xf5ead8, 2, 1.25, { grav: 4.0, scale0: 0.72, scaleEnd: 0.06, life: 0.34 });
       }
 
-      // Frame-rate-independent exponential spring recovery for squash & stretch
-      const sqBlend = 1 - Math.exp(-12.5 * dt);
-      player.squashY += (1.0 - player.squashY) * sqBlend;
-      player.squashXZ += (1.0 - player.squashXZ) * sqBlend;
+      // v21 Volume-preserving underdamped squash & stretch spring + apex elongation
+      const sqForce = (1.0 - player.squashY) * SQ.stiffness - player.squashYVel * SQ.damping;
+      player.squashYVel += sqForce * dt;
+      player.squashY = Math.max(SQ.minY, Math.min(SQ.maxY, player.squashY + player.squashYVel * dt));
+      const apexStretch = (!player.grounded && Math.abs(player.vy) < PHYS.apexVyThreshold) ? 0.045 : 0;
+      const effSquashY = player.squashY + apexStretch;
+      player.squashXZ = 1 / Math.sqrt(Math.max(0.45, effSquashY));
 
-      // Spring-damper secondary physics for ears & head follow-through
-      const earTarget = isRolling ? -0.44 : (!player.grounded ? Math.max(-0.36, Math.min(0.44, player.vy * 0.00058)) : (isMoving ? -0.15 * speedRatio + Math.sin(player.runPhase * 2) * 0.075 : Math.sin(t * 2.3) * 0.035));
+      // Spring-damper secondary physics for ears (velocity + acceleration lag)
+      const accelEarLag = Math.max(-0.28, Math.min(0.28, -player.accelX * 0.00018 * player.facing));
+      const earTarget = isRolling
+        ? -0.46
+        : (!player.grounded
+          ? Math.max(-0.38, Math.min(0.46, player.vy * 0.00062))
+          : (isMoving ? -0.16 * speedRatio + Math.sin(player.runPhase * 2) * 0.085 + accelEarLag : Math.sin(t * 2.3) * 0.035));
       const earForce = (earTarget - player.earLag) * 74 - player.earLagVel * 10.2;
       player.earLagVel += earForce * dt;
       player.earLag += player.earLagVel * dt;
@@ -2351,7 +2927,7 @@ function animate(now) {
 
       const sinP = Math.sin(player.runPhase);
       const cosP = Math.cos(player.runPhase);
-      const airVelNorm = Math.max(-1, Math.min(1, player.vy / 520));
+      const airVelNorm = Math.max(-1, Math.min(1, -player.vy / 520)); // FIXED v21: -vy is UP (riseW)
       const idleW = (1 - A.runW) * (1 - A.airW) * (1 - A.rollW);
 
       // Shaped 4-Pose Pixar Run Cycle (Contact -> Down -> Passing -> Up) + Overlapping Action Phase Lags + Turn Banking + Scarf Wind!
@@ -2470,7 +3046,7 @@ function animate(now) {
       const tailX = springJ('tailX', -0.18 * A.runW + 0.28 * A.airW + 0.15 * A.landCushion, 14);
       if (J.tail) J.tail.rotation.set(tailX, tailY, 0);
 
-      // Grounded contact shadow onto nearest surface directly below interpolated player position
+      // Grounded contact shadow with smooth quadratic height falloff & squashXZ coupling
       if (dynamicObjects.contactShadow) {
         let floorY = activeLevel.height + 200;
         for (let i = 0; i < cachedPlatforms.length; i++) {
@@ -2481,33 +3057,30 @@ function animate(now) {
         }
         if (floorY < activeLevel.height + 150) {
           const distPx = Math.max(0, floorY - renderPxY);
-          const fade = Math.max(0, 1 - distPx / 280);
-          dynamicObjects.contactShadow.visible = fade > 0.05;
-          dynamicObjects.contactShadow.position.set(targetX, toWY(floorY, activeLevel.height) + 0.028, 0);
-          const sc = (0.50 + 0.56 * fade) * (isRolling ? 0.85 : 1.0);
-          dynamicObjects.contactShadow.scale.set(sc, sc, 1);
-          dynamicObjects.contactShadow.material.opacity = 0.70 * fade;
+          const lin = Math.max(0, 1 - distPx / 300);
+          const fade = lin * lin;
+          dynamicObjects.contactShadow.visible = fade > 0.04;
+          dynamicObjects.contactShadow.position.set(targetX, toWY(floorY, activeLevel.height) + 0.032, 0);
+          const baseSc = (0.48 + 0.60 * lin) * (isRolling ? 0.86 : 1.0);
+          dynamicObjects.contactShadow.scale.set(baseSc * (player.squashXZ || 1.0), baseSc * (0.94 + 0.06 * (player.squashXZ || 1.0)), 1);
+          dynamicObjects.contactShadow.material.opacity = 0.68 * fade;
         } else {
           dynamicObjects.contactShadow.visible = false;
         }
       }
     }
 
-    // Update zero-allocation pooled 3D particles
-    for (let i = 0; i < particlePool.length; i++) {
-      const pt = particlePool[i];
-      if (!pt.active) continue;
-      pt.life -= dt;
-      if (pt.life <= 0) {
-        pt.active = false;
-        pt.mesh.visible = false;
-      } else {
-        pt.vy -= 7.5 * dt;
-        pt.mesh.position.x += pt.vx * dt;
-        pt.mesh.position.y += pt.vy * dt;
-        pt.mesh.position.z += pt.vz * dt;
-        pt.mesh.scale.setScalar(Math.max(0.05, pt.life / pt.maxLife));
-      }
+    // Update v21 zero-allocation InstancedMesh particle pools + trampoline springs + floating popups
+    updateParticlePools(dt);
+    for (let i = 0; i < dynamicObjects.trampolines.length; i++) {
+      const tr = dynamicObjects.trampolines[i];
+      if (Math.abs(tr.comp) < 0.001 && Math.abs(tr.vel) < 0.005) continue;
+      const force = -tr.comp * 190 - tr.vel * 12;
+      tr.vel += force * dt;
+      tr.comp += tr.vel * dt;
+      const sBase = tr.baseScale;
+      tr.mesh.scale.set(sBase * (1 + tr.comp * 0.45), sBase * Math.max(0.55, 1 - tr.comp), sBase * (1 + tr.comp * 0.45));
+      tr.mesh.position.y = tr.baseY - tr.comp * 0.14;
     }
 
     // Animate Golden Acorn (floating bob or carried overhead!)
@@ -2536,10 +3109,7 @@ function animate(now) {
       const r = dynamicObjects.godRays[i];
       r.rotation.z = -0.34 + Math.sin(t * 0.45 + i) * 0.035;
     }
-    if (dynamicObjects.pollenPoints) {
-      dynamicObjects.pollenPoints.position.y = Math.sin(t * 0.6) * 0.35;
-      dynamicObjects.pollenPoints.position.x = Math.cos(t * 0.35) * 0.45;
-    }
+    // Pollen motes animate per-particle in vertex shader (0 JS cost)
     if (dynamicObjects.acornLight && dynamicObjects.acornMesh) {
       dynamicObjects.acornLight.position.set(
         dynamicObjects.acornMesh.position.x,
@@ -2572,38 +3142,55 @@ function animate(now) {
       }
     }
 
-    // Critically-damped smooth cinema camera with velocity look-ahead, vertical jump deadzone & speed FOV breathing
-    const vxNorm = Math.min(1.2, Math.abs(player.vx) / 315);
-    const lookTarget = player.facing * (0.55 + vxNorm * 1.15);
-    player.camLookX += (lookTarget - player.camLookX) * (1 - Math.exp(-4.2 * dt));
-    player.camShake *= Math.exp(-12 * dt);
-    const shakeY = player.camShake > 0.004 ? Math.sin(t * 48) * player.camShake : 0;
+    // v21 Smooth cinema camera with directional look-ahead, tall-mobile vertical deadzone & dual-axis micro-shake
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const isTallMobile = aspect < 0.85;
+    const vxNorm = Math.min(1.25, Math.abs(player.vx) / 315);
+    const lookScale = isTallMobile ? 0.72 : 1.0;
+    const lookTarget = player.facing * (0.70 + vxNorm * 1.45) * lookScale;
+    player.camLookX += (lookTarget - player.camLookX) * (1 - Math.exp(-4.6 * dt));
 
-    // Gentle vertical deadzone on hops so small jumps never jolt the camera
+    player.camShake *= Math.exp(-16 * dt);
+    const shakeAmp = player.camShake > 0.003 ? player.camShake : 0;
+    const shakeX = shakeAmp ? (Math.sin(t * 63.7) * 0.65 + Math.cos(t * 91.3) * 0.35) * shakeAmp * 0.55 : 0;
+    const shakeY = shakeAmp ? (Math.cos(t * 54.1) * 0.70 + Math.sin(t * 87.9) * 0.30) * shakeAmp : 0;
+
+    const deadzoneY = isTallMobile ? 82 : 64;
     if (player.grounded) {
       player.camAnchorY += (renderPxY - player.camAnchorY) * (1 - Math.exp(-8.5 * dt));
-    } else if (Math.abs(renderPxY - player.camAnchorY) > 68) {
-      player.camAnchorY += (renderPxY - player.camAnchorY) * (1 - Math.exp(-5.0 * dt));
+    } else if (Math.abs(renderPxY - player.camAnchorY) > deadzoneY) {
+      const over = renderPxY - player.camAnchorY - Math.sign(renderPxY - player.camAnchorY) * deadzoneY;
+      player.camAnchorY += over * (1 - Math.exp(-6.5 * dt));
     }
 
-    const camTargetX = targetX + player.camLookX;
-    const camTargetY = toWY(player.camAnchorY, activeLevel.height) + 2.25 + shakeY;
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const desiredZ = aspect < 0.85 ? 21.2 : (aspect < 1.15 ? 18.2 : 16.2);
+    const camTargetX = targetX + player.camLookX + shakeX;
+    const camTargetY = toWY(player.camAnchorY, activeLevel.height) + (isTallMobile ? 2.55 : 2.25) + shakeY;
+    const desiredZ = isTallMobile ? 21.2 : (aspect < 1.15 ? 18.2 : 16.2);
     const desiredFov = player.rolling > 0 ? 47.4 : (43.6 + vxNorm * 1.8);
     if (Math.abs(gameCamera.fov - desiredFov) > 0.03) {
       gameCamera.fov += (desiredFov - gameCamera.fov) * (1 - Math.exp(-7.5 * dt));
       gameCamera.updateProjectionMatrix();
     }
     gameCamera.position.x = smoothDamp(gameCamera.position.x, camTargetX, player, 'camVelX', 0.16, dt);
-    gameCamera.position.y = smoothDamp(gameCamera.position.y, camTargetY, player, 'camVelY', 0.20, dt);
+    gameCamera.position.y = smoothDamp(gameCamera.position.y, camTargetY, player, 'camVelY', 0.22, dt);
     gameCamera.position.z = smoothDamp(gameCamera.position.z, desiredZ, player, 'camVelZ', 0.22, dt);
-    gameCamera.lookAt(gameCamera.position.x, gameCamera.position.y - 0.62, 0);
+    gameCamera.lookAt(gameCamera.position.x - shakeX * 0.4, gameCamera.position.y - 0.62, 0);
 
+    // Update projected 3D->2D floating combo popups + HUD timer + dirty-gated quest UI
+    updatePopups(dt);
     uiSyncTimer += dt;
-    if (uiSyncTimer > 0.25) {
+    if (uiSyncTimer > 0.10) {
       uiSyncTimer = 0;
-      updateQuestUI();
+      const tStr = formatTime(levelTime);
+      if (tStr !== lastTimerStr) {
+        lastTimerStr = tStr;
+        const tEl = document.getElementById('timer-num');
+        if (tEl) tEl.textContent = tStr;
+      }
+      if (questDirty || player.walkLeftSec > 0 || player.walkRightSec > 0) {
+        questDirty = false;
+        updateQuestUI();
+      }
     }
 
     renderer.render(gameScene, gameCamera);
