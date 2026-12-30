@@ -17,6 +17,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: animalia-apk-release
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -115,7 +119,19 @@ jobs:
           name: Animalia3D-release-apk
           path: Animalia3D-release.apk
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release & Attach Signed APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view v1.0.24 >/dev/null 2>&1; then
+            gh release create v1.0.24 Animalia3D-release.apk --title "Animalia 3D v1.0.24" --notes "Signed Android Release APK with Cloudflare In-App Updater." --latest
+          else
+            gh release upload v1.0.24 Animalia3D-release.apk --clobber
+          fi
+          gh release view v1.0.24 --json assets -q '.assets[].browser_download_url'
+
+      - name: Publish GitHub Release (legacy disabled)
+        if: false
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.24
