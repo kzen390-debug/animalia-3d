@@ -605,32 +605,41 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.mistRibbons = [];
   dynamicObjects.windLeaves = [];
 
-  // Photorealistic World-Space FBM Mountain & Foothill Ridges (zero tiling stripes, true atmospheric aerial haze!)
+  // Shared rolling background meadow hillside elevation so trees & hills are 100% grounded (zero floating!)
+  function sampleHillY(wx, wz) {
+    const depthLift = Math.max(0, (-wz - 4.0) * 0.14);
+    const wave = Math.sin(wx * 0.11 + 0.6) * 0.65 + Math.cos(wx * 0.23 - 1.1) * 0.30;
+    return -0.35 + depthLift + wave;
+  }
+
+  // Sunlit World-Space FBM Mountain & Foothill Ridges extending deeply downward (zero white/black voids!)
   const ridgeConfigs = [
-    { z: -11.5, y: 0.2, hAmp: 4.4, freq: 0.085, grassCol: '#4b6e3c', rockCol: '#69665e', hazeAmt: 0.16, seed: 12 },
-    { z: -23.0, y: 1.0, hAmp: 7.8, freq: 0.055, grassCol: '#3d5e48', rockCol: '#656c74', hazeAmt: 0.38, seed: 29 },
-    { z: -38.0, y: 2.2, hAmp: 13.5, freq: 0.038, grassCol: '#4c6778', rockCol: '#738291', hazeAmt: 0.62, seed: 51 }
+    { z: -14.5, y: -4.2, hAmp: 5.2, freq: 0.080, grassCol: '#5d8547', rockCol: '#81857c', hazeAmt: 0.24, seed: 12 },
+    { z: -26.0, y: -3.2, hAmp: 9.2, freq: 0.052, grassCol: '#50755b', rockCol: '#7b8792', hazeAmt: 0.46, seed: 29 },
+    { z: -42.0, y: -2.0, hAmp: 15.0, freq: 0.036, grassCol: '#607d90', rockCol: '#8b9ba9', hazeAmt: 0.66, seed: 51 }
   ];
   for (const rc of ridgeConfigs) {
-    const spanW = worldW + 76;
-    const geo = new THREE.PlaneGeometry(spanW, 13, 64, 10);
+    const spanW = worldW + 96;
+    const planeH = 34;
+    const geo = new THREE.PlaneGeometry(spanW, planeH, 72, 16);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i);
       const vy = pos.getY(i);
-      const topFactor = Math.max(0, (vy + 6.5) / 13);
+      // Only displace the upper ridge crest; lower half extends cleanly down to y = -21 so no void ever appears
+      const crestT = Math.max(0, Math.min(1, (vy + 4.0) / (planeH * 0.5 + 4.0)));
       const n = fbm2D(vx * rc.freq * 0.18 + 5, rc.seed * 0.1, 4, 4, rc.seed);
       const crag = fbm2D(vx * rc.freq * 0.55 + 2, vy * 0.07 + 3, 6, 3, rc.seed + 7);
-      const ridgeH = (n * 0.70 + crag * 0.30) * rc.hAmp * Math.pow(topFactor, 1.08);
-      pos.setY(i, vy * 0.42 + ridgeH);
-      pos.setZ(i, (crag - 0.5) * 2.6 * topFactor);
+      const ridgeH = (n * 0.72 + crag * 0.28) * rc.hAmp * Math.pow(crestT, 1.35);
+      pos.setY(i, vy * 0.58 + ridgeH);
+      pos.setZ(i, (crag - 0.5) * 2.4 * crestT);
     }
     geo.computeVertexNormals();
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uGrassCol: { value: new THREE.Color(rc.grassCol) },
         uRockCol: { value: new THREE.Color(rc.rockCol) },
-        uHazeCol: { value: new THREE.Color('#c8dceb') },
+        uHazeCol: { value: new THREE.Color('#cde2f2') },
         uSunDir: skyUniforms.uSunDir,
         uSunCol: skyUniforms.uSunColor,
         uHazeAmt: { value: rc.hazeAmt }
@@ -671,21 +680,19 @@ function buildMeadowBackdrop(level) {
           float macro = fbm(wp);
           float detail = fbm(wp * 4.2);
           float slope = 1.0 - clamp(abs(vWorldNorm.y), 0.0, 1.0);
-          float rockMix = smoothstep(0.42, 0.78, slope * 0.65 + macro * 0.55);
+          float rockMix = smoothstep(0.46, 0.80, slope * 0.62 + macro * 0.50);
           float ridgeLines = fbm(wp * 2.1 + vec2(0.0, macro * 1.6));
-          vec3 albedo = mix(uGrassCol * (0.72 + detail * 0.54), uRockCol * (0.74 + ridgeLines * 0.46), rockMix);
-          // Sunlit alpine peak limestone/snow dust on highest distant summits
-          float highPeak = smoothstep(7.5, 13.5, vWorldPos.y) * smoothstep(0.35, 0.75, macro);
-          albedo = mix(albedo, vec3(0.90, 0.93, 0.97), highPeak * 0.55);
+          vec3 albedo = mix(uGrassCol * (0.78 + detail * 0.44), uRockCol * (0.80 + ridgeLines * 0.40), rockMix);
+          float highPeak = smoothstep(8.0, 14.0, vWorldPos.y) * smoothstep(0.35, 0.75, macro);
+          albedo = mix(albedo, vec3(0.92, 0.95, 0.98), highPeak * 0.52);
           float crest = smoothstep(1.5, 8.5, vWorldPos.y);
-          albedo = mix(albedo, albedo * vec3(1.14, 1.15, 0.95), crest * 0.36);
+          albedo = mix(albedo, albedo * vec3(1.12, 1.14, 0.96), crest * 0.32);
 
-          vec3 N = normalize(vWorldNorm + vec3((ridgeLines - 0.5) * 0.42, (detail - 0.5) * 0.28, 0.0));
+          vec3 N = normalize(vWorldNorm + vec3((ridgeLines - 0.5) * 0.38, (detail - 0.5) * 0.24, 0.0));
           float ndl = max(dot(N, normalize(uSunDir)), 0.0);
-          vec3 lit = albedo * (vec3(0.40, 0.50, 0.64) + uSunCol * ndl * 1.05);
-          // Atmospheric Rayleigh aerial perspective haze
-          float lowMist = smoothstep(4.5, -1.5, vWorldPos.y) * 0.28;
-          vec3 finalCol = mix(lit, uHazeCol, clamp(uHazeAmt + lowMist, 0.0, 0.84));
+          vec3 lit = albedo * (vec3(0.50, 0.58, 0.68) + uSunCol * ndl * 0.98);
+          float lowMist = smoothstep(3.5, -6.0, vWorldPos.y) * 0.22;
+          vec3 finalCol = mix(lit, uHazeCol, clamp(uHazeAmt + lowMist, 0.0, 0.82));
           gl_FragColor = vec4(finalCol, 1.0);
         }
       `
@@ -695,142 +702,303 @@ function buildMeadowBackdrop(level) {
     worldGroup.add(mesh);
   }
 
+  // Sunlit Rolling Near-Background Meadow Hillside (supports every background tree & fills below-platform view!)
+  {
+    const hillW = worldW + 72;
+    const hillDepth = 11.5;
+    const hillGeo = new THREE.PlaneGeometry(hillW, 24, 72, 14);
+    const hPos = hillGeo.attributes.position;
+    for (let i = 0; i < hPos.count; i++) {
+      const lx = hPos.getX(i);
+      const ly = hPos.getY(i);
+      const wx = lx + worldW * 0.5;
+      // Top edge (ly = +12) rides the exact sampleHillY curve; bottom edge extends deeply to y = -20
+      const tTop = (ly + 12) / 24; // 0 at bottom, 1 at top
+      const wz = -4.2 - tTop * hillDepth * 0.62;
+      const topY = sampleHillY(wx, wz);
+      const finalY = -19.5 + (topY + 19.5) * tTop;
+      hPos.setY(i, finalY);
+      hPos.setZ(i, wz);
+    }
+    hillGeo.computeVertexNormals();
+    const hillMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: skyUniforms.uSunDir,
+        uSunCol: skyUniforms.uSunColor,
+        uHazeCol: { value: new THREE.Color('#c8e0ef') }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNorm;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNorm = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        uniform vec3 uSunCol;
+        uniform vec3 uHazeCol;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNorm;
+        float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n2(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x),
+                     mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
+        }
+        float fbm(vec2 p) {
+          float v = 0.0, a = 0.5;
+          for (int i = 0; i < 4; i++) { v += a * n2(p); p *= 2.03; a *= 0.5; }
+          return v;
+        }
+        void main() {
+          vec2 wp = vWorldPos.xy * 0.35;
+          float n = fbm(wp);
+          float fine = fbm(wp * 4.5);
+          vec3 sunlitGrass = vec3(0.45, 0.66, 0.31);
+          vec3 meadowShade = vec3(0.28, 0.45, 0.24);
+          vec3 deepValley = vec3(0.22, 0.34, 0.22);
+          float depthT = smoothstep(1.2, -9.0, vWorldPos.y);
+          vec3 col = mix(meadowShade, sunlitGrass, clamp(n * 0.72 + fine * 0.32, 0.0, 1.0));
+          col = mix(col, deepValley, depthT * 0.68);
+          float ndl = max(dot(normalize(vWorldNorm), normalize(uSunDir)), 0.0);
+          col *= (vec3(0.54, 0.62, 0.58) + uSunCol * ndl * 0.72);
+          // Gentle aerial distance haze on the distant crest
+          float crestHaze = smoothstep(-5.5, -11.5, vWorldPos.z) * 0.20;
+          col = mix(col, uHazeCol, crestHaze);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    const hillMesh = new THREE.Mesh(hillGeo, hillMat);
+    hillMesh.position.set(worldW * 0.5, 0, 0);
+    worldGroup.add(hillMesh);
+  }
+
   // Soft low-lying valley mist ribbons drifting between mountain layers
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 5; i++) {
     const mistMat = new THREE.MeshBasicMaterial({
       map: PROC_TEX.mistRibbon,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.22,
       depthWrite: false
     });
-    const mist = new THREE.Mesh(new THREE.PlaneGeometry(20, 4.6), mistMat);
-    mist.position.set(i * (worldW / 5.0) - 4, 2.2 + (i % 2) * 1.1, -8.5 - (i % 3) * 5.0);
+    const mist = new THREE.Mesh(new THREE.PlaneGeometry(22, 4.4), mistMat);
+    mist.position.set(i * (worldW / 4.5) - 4, 2.4 + (i % 2) * 1.1, -12.0 - (i % 3) * 5.0);
     worldGroup.add(mist);
-    dynamicObjects.mistRibbons.push({ mesh: mist, baseY: mist.position.y, speed: 0.16 + (i % 3) * 0.06, phase: i * 1.3 });
+    dynamicObjects.mistRibbons.push({ mesh: mist, baseY: mist.position.y, speed: 0.14 + (i % 3) * 0.05, phase: i * 1.3 });
   }
 
-  // Real Botanical Alpha-Cutout Leaf-Cluster Oak & Conifer Trees (individual veined leaves, sky peeking through!)
+  // Grounded Multi-Tier Branching Oak & Conifer Trees (real tapered boughs, forks, twigs & dense botanical foliage)
   const barkMat = new THREE.MeshStandardMaterial({
-    color: '#6e523c', map: PROC_TEX.wood.map, normalMap: PROC_TEX.wood.normalMap,
-    normalScale: new THREE.Vector2(0.7 * shaderState.noise, 0.7 * shaderState.noise),
+    color: '#6b4e38', map: PROC_TEX.wood.map, normalMap: PROC_TEX.wood.normalMap,
+    normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise),
     roughnessMap: PROC_TEX.wood.roughnessMap, roughness: 0.92
   });
-  barkMat.userData.baseNormal = 0.7;
+  barkMat.userData.baseNormal = 0.75;
 
   const oakLeafSun = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafOak, color: '#f3f8e6', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.72, metalness: 0.0
+    map: PROC_TEX.leafOak, color: '#edf5dd', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.74, metalness: 0.0
   });
   const oakLeafMid = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafOak, color: '#cadbb8', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.78, metalness: 0.0
+    map: PROC_TEX.leafOak, color: '#bed4a6', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.80, metalness: 0.0
   });
   const oakLeafShade = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafOak, color: '#8da87b', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.84, metalness: 0.0
+    map: PROC_TEX.leafOak, color: '#7e9b6c', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.86, metalness: 0.0
   });
-  const pineLeafMat = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafPine, color: '#d7e6cb', alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.80, metalness: 0.0
+  const pineLeafSun = new THREE.MeshStandardMaterial({
+    map: PROC_TEX.leafPine, color: '#cfe0c0', alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.78, metalness: 0.0
   });
-  const cardGeo = new THREE.PlaneGeometry(1.55, 1.55);
+  const pineLeafShade = new THREE.MeshStandardMaterial({
+    map: PROC_TEX.leafPine, color: '#8ca87d', alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.85, metalness: 0.0
+  });
+  const cardGeo = new THREE.PlaneGeometry(1.50, 1.50);
+  const upVec = new THREE.Vector3(0, 1, 0);
+
+  function addBranch(parent, p0, p1, rBot, rTop, segs = 7) {
+    const dir = new THREE.Vector3().subVectors(p1, p0);
+    const len = dir.length();
+    if (len < 0.02) return;
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, segs), barkMat);
+    mesh.position.copy(p0).addScaledVector(dir, 0.5);
+    mesh.quaternion.setFromUnitVectors(upVec, dir.clone().normalize());
+    parent.add(mesh);
+    // Subtle bark knot at fork joints so limbs connect seamlessly
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(rBot * 0.96, 6, 5), barkMat);
+    knot.position.copy(p0);
+    parent.add(knot);
+  }
 
   for (let i = 0; i < 11; i++) {
     const tree = new THREE.Group();
-    const hScale = 0.95 + (i % 3) * 0.32;
+    const hScale = 0.95 + (i % 3) * 0.28;
     const isPine = i % 3 === 1;
-
-    const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.19 * hScale, 0.34 * hScale, 0.45 * hScale, 8), barkMat);
-    rootFlare.position.y = 0.22 * hScale;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.09 * hScale, 0.21 * hScale, 3.1 * hScale, 10), barkMat);
-    trunk.position.y = 1.55 * hScale;
-    trunk.rotation.z = (i % 2 === 0 ? 0.035 : -0.035);
-    tree.add(rootFlare, trunk);
+    const lean = (i % 2 === 0 ? 1 : -1) * (0.06 + hash2(i, 2, 83) * 0.08);
 
     if (isPine) {
-      // Natural conifer tiers built from angled radiating pine-needle bough cards
-      for (let tier = 0; tier < 5; tier++) {
-        const yPos = (1.55 + tier * 0.68) * hScale;
-        const radius = (1.05 - tier * 0.16) * hScale;
-        const boughCount = 6 - Math.floor(tier * 0.5);
-        for (let b = 0; b < boughCount; b++) {
-          const ang = (b / boughCount) * Math.PI * 2 + tier * 0.6;
-          const card = new THREE.Mesh(cardGeo, pineLeafMat);
-          const sc = (0.95 - tier * 0.12) * hScale;
-          card.scale.set(sc, sc * 0.82, sc);
-          card.position.set(Math.cos(ang) * radius * 0.52, yPos, Math.sin(ang) * radius * 0.52);
-          card.rotation.set(0.42, -ang + Math.PI * 0.5, 0.18);
+      // Natural slender conifer trunk (no cartoon bell-cone base!) + 7 tiers of woody whorl branches
+      const t0 = new THREE.Vector3(0, -0.35 * hScale, 0);
+      const t1 = new THREE.Vector3(lean * 0.4 * hScale, 2.2 * hScale, 0);
+      const t2 = new THREE.Vector3(lean * 0.7 * hScale, 5.1 * hScale, 0);
+      addBranch(tree, t0, t1, 0.21 * hScale, 0.13 * hScale, 8);
+      addBranch(tree, t1, t2, 0.13 * hScale, 0.028 * hScale, 7);
+
+      // Subtle grounded root buttresses tucked into the hillside
+      for (let r = 0; r < 3; r++) {
+        const ra = r * 2.1 + i;
+        addBranch(
+          tree,
+          new THREE.Vector3(0, 0.25 * hScale, 0),
+          new THREE.Vector3(Math.cos(ra) * 0.34 * hScale, -0.32 * hScale, Math.sin(ra) * 0.28 * hScale),
+          0.085 * hScale, 0.04 * hScale, 5
+        );
+      }
+
+      for (let tier = 0; tier < 7; tier++) {
+        const frac = tier / 6;
+        const yBase = (1.35 + frac * 3.45) * hScale;
+        const trunkX = lean * (0.25 + frac * 0.45) * hScale;
+        const bLen = (1.42 - frac * 1.04) * hScale;
+        const bCount = tier < 4 ? 5 : (tier < 6 ? 4 : 3);
+        for (let b = 0; b < bCount; b++) {
+          const ang = (b / bCount) * Math.PI * 2 + tier * 0.78 + i * 0.3;
+          const pStart = new THREE.Vector3(trunkX, yBase, 0);
+          const pMid = new THREE.Vector3(
+            trunkX + Math.cos(ang) * bLen * 0.58,
+            yBase - 0.16 * hScale * (1 - frac * 0.6),
+            Math.sin(ang) * bLen * 0.58
+          );
+          const pTip = new THREE.Vector3(
+            trunkX + Math.cos(ang) * bLen,
+            yBase - 0.04 * hScale * (1 - frac) + 0.08 * hScale,
+            Math.sin(ang) * bLen
+          );
+          // Real tapered woody pine branch (droops gently then upturns at tip)
+          addBranch(tree, pStart, pMid, (0.052 - frac * 0.024) * hScale, (0.032 - frac * 0.015) * hScale, 5);
+          addBranch(tree, pMid, pTip, (0.032 - frac * 0.015) * hScale, 0.012 * hScale, 5);
+
+          // Layered pine-needle boughs clothed along mid & tip of each woody branch
+          const mat = tier >= 3 ? pineLeafSun : pineLeafShade;
+          for (const [pt, scMul] of [[pMid, 0.84], [pTip, 0.68]]) {
+            const card = new THREE.Mesh(cardGeo, mat);
+            const sc = (0.98 - frac * 0.44) * scMul * hScale;
+            card.scale.set(sc * 1.15, sc * 0.78, sc);
+            card.position.copy(pt).add(new THREE.Vector3(0, 0.08 * hScale, 0));
+            card.rotation.set(0.32 - frac * 0.12, -ang + Math.PI * 0.5, (hash2(tier, b, 31) - 0.5) * 0.3);
+            tree.add(card);
+          }
+        }
+      }
+      // Pointed spire crown tip
+      const topCard = new THREE.Mesh(cardGeo, pineLeafSun);
+      topCard.scale.set(0.46 * hScale, 0.72 * hScale, 0.46 * hScale);
+      topCard.position.set(t2.x, t2.y + 0.15 * hScale, 0);
+      tree.add(topCard);
+    } else {
+      // Multi-tier organically branching Oak: curved trunk -> primary boughs -> secondary limbs -> twigs -> leaf crown
+      const pRoot = new THREE.Vector3(0, -0.38 * hScale, 0);
+      const pMid = new THREE.Vector3(lean * 0.65 * hScale, 1.25 * hScale, 0.04 * hScale);
+      const pFork = new THREE.Vector3(lean * 0.30 * hScale, 2.38 * hScale, -0.02 * hScale);
+      addBranch(tree, pRoot, pMid, 0.28 * hScale, 0.20 * hScale, 9);
+      addBranch(tree, pMid, pFork, 0.20 * hScale, 0.15 * hScale, 8);
+
+      // Grounded root flare spurs gripping the hillside
+      for (let r = 0; r < 4; r++) {
+        const ra = r * 1.57 + 0.4 + i * 0.5;
+        addBranch(
+          tree,
+          new THREE.Vector3(Math.cos(ra) * 0.08 * hScale, 0.30 * hScale, Math.sin(ra) * 0.08 * hScale),
+          new THREE.Vector3(Math.cos(ra) * 0.46 * hScale, -0.35 * hScale, Math.sin(ra) * 0.36 * hScale),
+          0.11 * hScale, 0.045 * hScale, 6
+        );
+      }
+
+      const tipPoints = [];
+      const boughSpecs = [
+        { ax: -1.18, ay: 1.05, az: 0.22, r0: 0.115, r1: 0.062 },
+        { ax: 1.22, ay: 1.12, az: -0.18, r0: 0.112, r1: 0.060 },
+        { ax: -0.35, ay: 1.38, az: -0.78, r0: 0.095, r1: 0.052 },
+        { ax: 0.32, ay: 1.34, az: 0.72, r0: 0.095, r1: 0.052 },
+        { ax: 0.06, ay: 1.55, az: 0.05, r0: 0.092, r1: 0.048 }
+      ];
+
+      for (let b = 0; b < boughSpecs.length; b++) {
+        const bs = boughSpecs[b];
+        const bStart = pFork.clone().add(new THREE.Vector3(0, -0.22 * hScale + (b % 2) * 0.14 * hScale, 0));
+        const bEnd = bStart.clone().add(new THREE.Vector3(bs.ax * hScale, bs.ay * hScale, bs.az * hScale));
+        addBranch(tree, bStart, bEnd, bs.r0 * hScale, bs.r1 * hScale, 7);
+        tipPoints.push(bEnd);
+
+        // 2 secondary limbs forking off each primary bough
+        for (let s = 0; s < 2; s++) {
+          const side = s === 0 ? -1 : 1;
+          const sStart = bStart.clone().lerp(bEnd, 0.58 + s * 0.22);
+          const sEnd = bEnd.clone().add(new THREE.Vector3(
+            (bs.ax * 0.42 + side * 0.52) * hScale,
+            (0.55 + hash2(b, s + i, 41) * 0.35) * hScale,
+            (bs.az * 0.45 - side * 0.36) * hScale
+          ));
+          addBranch(tree, sStart, sEnd, bs.r1 * 0.85 * hScale, 0.022 * hScale, 5);
+          tipPoints.push(sEnd);
+        }
+      }
+
+      // Shaded interior leaf core for lush canopy depth
+      const coreCount = isMobileViewport() ? 7 : 10;
+      for (let k = 0; k < coreCount; k++) {
+        const a = k * 2.39996 + i;
+        const cr = (0.35 + hash2(k, i, 53) * 0.55) * hScale;
+        const coreCard = new THREE.Mesh(cardGeo, oakLeafShade);
+        coreCard.scale.setScalar((0.92 + hash2(k, i, 59) * 0.34) * hScale);
+        coreCard.position.set(
+          pFork.x + Math.cos(a) * cr,
+          pFork.y + (1.05 + (hash2(k, i, 57) - 0.5) * 0.55) * hScale,
+          Math.sin(a) * cr * 0.72
+        );
+        coreCard.rotation.set((hash2(k, i, 51) - 0.5) * 0.55, a, (hash2(k, i, 55) - 0.5) * 0.45);
+        tree.add(coreCard);
+      }
+
+      // Botanical oak foliage sprigs anchored directly around branch & twig tips
+      const sprigsPerTip = isMobileViewport() ? 2 : 3;
+      for (let t = 0; t < tipPoints.length; t++) {
+        const tp = tipPoints[t];
+        for (let c = 0; c < sprigsPerTip; c++) {
+          const ox = (hash2(t * 7 + c, i, 61) - 0.5) * 0.82 * hScale;
+          const oy = (hash2(t * 7 + c, i, 63) - 0.35) * 0.62 * hScale;
+          const oz = (hash2(t * 7 + c, i, 65) - 0.5) * 0.75 * hScale;
+          const cy = tp.y + oy;
+          const mat = cy > 3.95 * hScale ? oakLeafSun : (cy > 3.30 * hScale ? oakLeafMid : oakLeafShade);
+          const card = new THREE.Mesh(cardGeo, mat);
+          const sc = (0.82 + hash2(t * 5 + c, i, 67) * 0.44) * hScale;
+          card.scale.setScalar(sc);
+          card.position.set(tp.x + ox, cy, tp.z + oz);
+          card.rotation.set(
+            (hash2(t, c + i, 71) - 0.5) * 0.65,
+            (t * 1.4 + c * 2.1) + (hash2(t, c, 73) - 0.5) * 0.7,
+            (hash2(t, c + i, 79) - 0.5) * 0.55
+          );
           tree.add(card);
         }
       }
-    } else {
-      // Organic multi-branching limbs + 26 intersecting botanical leaf-cluster cards
-      const limbs = [
-        [-0.46, 2.38, 0.06, 0.64, 0.0, 1.35],
-        [0.48, 2.52, -0.08, -0.60, 0.15, 1.30],
-        [-0.18, 2.75, 0.36, 0.28, -0.52, 1.10],
-        [0.20, 2.70, -0.34, -0.26, 0.48, 1.05]
-      ];
-      for (const [lx, ly, lz, rz, rx, len] of limbs) {
-        const br = new THREE.Mesh(new THREE.CylinderGeometry(0.042 * hScale, 0.088 * hScale, len * hScale, 7), barkMat);
-        br.position.set(lx * hScale, ly * hScale, lz * hScale);
-        br.rotation.set(rx, 0, rz);
-        tree.add(br);
-      }
-
-      // Deep shadowed inner-crown leaf core + lush sunlit outer botanical leaf sprigs
-      const coreCount = isMobileViewport() ? 8 : 12;
-      for (let k = 0; k < coreCount; k++) {
-        const a = k * 2.39996 + i;
-        const cr = (0.28 + hash2(k, i, 53) * 0.44) * hScale;
-        const coreCard = new THREE.Mesh(cardGeo, oakLeafShade);
-        coreCard.scale.setScalar((0.95 + hash2(k, i, 59) * 0.35) * hScale);
-        coreCard.position.set(Math.cos(a) * cr, (3.10 + (hash2(k, i, 57) - 0.5) * 0.65) * hScale, Math.sin(a) * cr * 0.7);
-        coreCard.rotation.set((hash2(k, i, 51) - 0.5) * 0.6, a, (hash2(k, i, 55) - 0.5) * 0.5);
-        tree.add(coreCard);
-      }
-      const clusterCount = isMobileViewport() ? 22 : 30;
-      for (let c = 0; c < clusterCount; c++) {
-        const phi = Math.acos(1 - 2 * ((c + 0.5) / clusterCount));
-        const theta = c * 2.39996 + i * 0.7;
-        const r = (0.68 + hash2(c, i, 61) * 0.82) * hScale;
-        const cx = Math.sin(phi) * Math.cos(theta) * r * 1.26;
-        const cy = (3.18 * hScale) + Math.cos(phi) * r * 0.88;
-        const cz = Math.sin(phi) * Math.sin(theta) * r * 0.94;
-        const mat = cy > 3.55 * hScale ? oakLeafSun : (cy > 2.95 * hScale ? oakLeafMid : oakLeafShade);
-        const card = new THREE.Mesh(cardGeo, mat);
-        const sc = (0.86 + hash2(c, i, 67) * 0.48) * hScale;
-        card.scale.setScalar(sc);
-        card.position.set(cx, cy, cz);
-        card.rotation.set(
-          (hash2(c, i, 71) - 0.5) * 0.75,
-          theta + (hash2(c, i, 73) - 0.5) * 0.8,
-          (hash2(c, i, 79) - 0.5) * 0.65
-        );
-        tree.add(card);
-      }
     }
-    tree.position.set(i * (worldW / 9.2) - 3, 0.25 + (i % 2) * 0.28, -5.2 - (i % 3) * 2.8);
+
+    const tx = i * (worldW / 9.4) - 2.5;
+    const tz = -5.6 - (i % 3) * 2.2;
+    const ty = sampleHillY(tx, tz) - 0.10;
+    tree.position.set(tx, ty, tz);
     worldGroup.add(tree);
-    dynamicObjects.foliage.push({ mesh: tree, phase: i * 0.9, amp: 0.020 });
-  }
-
-  // Subtle foreground depth-of-field parallax reeds along the lower meadow rim (never obstructs play)
-  const fgReedMat = new THREE.MeshStandardMaterial({ color: '#274222', roughness: 0.92, transparent: true, opacity: 0.58 });
-  const fgCount = isMobileViewport() ? 8 : 14;
-  for (let i = 0; i < fgCount; i++) {
-    const clump = new THREE.Group();
-    for (let b = -1; b <= 1; b++) {
-      const reed = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.85 + Math.abs(b) * 0.22, 4), fgReedMat);
-      reed.position.set(b * 0.12, 0.38, 0);
-      reed.rotation.z = b * 0.20;
-      clump.add(reed);
-    }
-    clump.position.set(i * (worldW / Math.max(1, fgCount - 1)) - 2, -0.72, 3.15);
-    worldGroup.add(clump);
-    dynamicObjects.foliage.push({ mesh: clump, phase: i * 1.15, amp: 0.085 });
+    dynamicObjects.foliage.push({ mesh: tree, phase: i * 0.9, amp: 0.016 });
   }
 
   // Gently tumbling wind-blown natural meadow leaves
-  const leafGeo = new THREE.CircleGeometry(0.10, 6);
+  const leafGeo = new THREE.CircleGeometry(0.09, 6);
   const leafColors = ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
-  const leafCount = isMobileViewport() ? 14 : 26;
+  const leafCount = isMobileViewport() ? 10 : 20;
   for (let i = 0; i < leafCount; i++) {
     const lMat = new THREE.MeshStandardMaterial({
       color: leafColors[i % leafColors.length], side: THREE.DoubleSide, roughness: 0.62
@@ -848,18 +1016,18 @@ function buildMeadowBackdrop(level) {
     });
   }
 
-  // Volumetric sunbeam god-ray shafts with soft feathered Fresnel edge shader
+  // Subtle feathered sunbeam shafts (soft atmospheric glow, no harsh diagonal sky stripes)
   dynamicObjects.godRays = [];
-  for (let i = 0; i < 5; i++) {
-    const rayGeo = new THREE.ConeGeometry(3.2 + (i % 2) * 0.9, 24, 24, 1, true);
+  for (let i = 0; i < 4; i++) {
+    const rayGeo = new THREE.ConeGeometry(3.8 + (i % 2) * 0.9, 26, 28, 1, true);
     const rayMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       uniforms: {
-        uColor: { value: new THREE.Color('#fff4cc') },
-        uOpacity: { value: 0.068 }
+        uColor: { value: new THREE.Color('#fff6d8') },
+        uOpacity: { value: 0.030 }
       },
       vertexShader: `
         varying vec2 vUv;
@@ -876,34 +1044,35 @@ function buildMeadowBackdrop(level) {
         varying vec2 vUv;
         varying vec3 vNorm;
         void main() {
-          float edge = pow(abs(vNorm.z), 2.4);
-          float vert = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
+          float edge = pow(abs(vNorm.z), 3.4);
+          float vert = smoothstep(0.0, 0.48, vUv.y) * smoothstep(1.0, 0.58, vUv.y);
           gl_FragColor = vec4(uColor, edge * vert * uOpacity);
         }
       `
     });
     const ray = new THREE.Mesh(rayGeo, rayMat);
-    ray.position.set(i * (worldW / 4.2) + 2, 10.5, -3.5 - (i % 2) * 2.5);
-    ray.rotation.z = -0.34;
+    ray.position.set(i * (worldW / 3.4) + 3, 11.2, -5.5 - (i % 2) * 2.5);
+    ray.rotation.z = -0.32;
     worldGroup.add(ray);
     dynamicObjects.godRays.push(ray);
   }
 
-  // Drifting golden meadow pollen / firefly motes
-  const moteCount = isMobileViewport() ? 70 : 130;
+  // Soft glowing circular golden meadow pollen motes (uses radial glow map — zero square pixels!)
+  const moteCount = isMobileViewport() ? 48 : 96;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
     motePos[i * 3] = Math.random() * (worldW + 12) - 4;
-    motePos[i * 3 + 1] = Math.random() * 14 + 0.5;
-    motePos[i * 3 + 2] = (Math.random() - 0.5) * 9 - 1.2;
+    motePos[i * 3 + 1] = Math.random() * 13 + 0.8;
+    motePos[i * 3 + 2] = (Math.random() - 0.5) * 8 - 1.5;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   const moteMat = new THREE.PointsMaterial({
-    color: '#fef08a',
-    size: 0.16,
+    map: PROC_TEX.pollenDot,
+    color: '#fff6c4',
+    size: 0.20,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.58,
     blending: THREE.AdditiveBlending,
     depthWrite: false
   });
@@ -911,28 +1080,26 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(pollen);
   dynamicObjects.pollenPoints = pollen;
 
-  // 3D layered drifting volumetric-shaded cumulus cloud banks in the upper sky for genuine depth parallax
+  // Seamless edge-feathered 3D parallax cumulus clouds drifting across the upper sky
   dynamicObjects.clouds = [];
   const cloudMat = new THREE.MeshBasicMaterial({
     map: PROC_TEX.cloudPuff,
     transparent: true,
-    opacity: 0.84,
+    opacity: 0.68,
     depthWrite: false,
     fog: false
   });
-  const cloudCount = isMobileViewport() ? 6 : 10;
+  const cloudCount = isMobileViewport() ? 5 : 8;
   for (let i = 0; i < cloudCount; i++) {
     const cGroup = new THREE.Group();
-    const cw = 9.5 + (i % 3) * 3.8;
-    const ch = 4.6 + (i % 2) * 1.6;
+    const cw = 11.5 + (i % 3) * 4.2;
+    const ch = 5.2 + (i % 2) * 1.8;
     const mainPuff = new THREE.Mesh(new THREE.PlaneGeometry(cw, ch), cloudMat);
-    const sidePuff = new THREE.Mesh(new THREE.PlaneGeometry(cw * 0.65, ch * 0.72), cloudMat);
-    sidePuff.position.set(cw * 0.26, -ch * 0.08, 0.3);
-    cGroup.add(mainPuff, sidePuff);
+    cGroup.add(mainPuff);
     cGroup.position.set(
-      i * ((worldW + 26) / cloudCount) - 8,
-      11.5 + (i % 3) * 2.8,
-      -34 - (i % 3) * 12
+      i * ((worldW + 30) / cloudCount) - 8,
+      12.5 + (i % 3) * 2.6,
+      -38 - (i % 3) * 11
     );
     worldGroup.add(cGroup);
     dynamicObjects.clouds.push(cGroup);
@@ -1768,9 +1935,9 @@ function applyNodeGraphParams() {
     studioScene.fog.color.set('#edd0ba');
     // Sunset lighting handled by sky dome + cinema rig
   } else {
-    skyUniforms.uTopColor.value.set('#1d4b82');
-    skyUniforms.uMidColor.value.set('#7db1d8');
-    skyUniforms.uBotColor.value.set('#e8e4d8');
+    skyUniforms.uTopColor.value.set('#2463a8');
+    skyUniforms.uMidColor.value.set('#7cb8e4');
+    skyUniforms.uBotColor.value.set('#dceaf5');
     skyUniforms.uSunColor.value.set('#fff5dc');
     gameScene.fog.color.set('#c6dceb');
     studioScene.fog.color.set('#d6e5f0');
@@ -1782,7 +1949,7 @@ function applyNodeGraphParams() {
   for (const ray of dynamicObjects.godRays) {
     if (ray.material && ray.material.uniforms) {
       ray.material.uniforms.uColor.value.set(shaderState.sunset ? '#fdba74' : '#fef08a');
-      ray.material.uniforms.uOpacity.value = 0.06 + shaderState.fog * 0.16;
+      ray.material.uniforms.uOpacity.value = 0.022 + shaderState.fog * 0.045;
     }
   }
 

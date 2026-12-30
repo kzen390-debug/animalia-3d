@@ -234,32 +234,45 @@ function makeLeafClusterTexture(size = 256, isPine = false) {
   ctx.clearRect(0, 0, size, size);
   const cx = size * 0.5, cy = size * 0.52;
 
-  // Slender dark woody twig skeleton
-  ctx.strokeStyle = '#3b2b1d';
+  // Branching dark woody twig skeleton inside each foliage sprig
+  ctx.strokeStyle = '#3d2a1a';
   ctx.lineCap = 'round';
-  ctx.lineWidth = size * 0.018;
+  ctx.lineWidth = size * 0.022;
   ctx.beginPath();
   ctx.moveTo(cx, size * 0.90);
-  ctx.quadraticCurveTo(cx - 4, cy + 12, cx + 2, size * 0.16);
+  ctx.quadraticCurveTo(cx - 5, cy + 10, cx + 2, size * 0.18);
   ctx.stroke();
+  ctx.lineWidth = size * 0.013;
+  for (const [bx0, by0, bx1, by1] of [
+    [cx - 1, size * 0.68, cx - size * 0.28, size * 0.44],
+    [cx + 1, size * 0.60, cx + size * 0.29, size * 0.38],
+    [cx, size * 0.44, cx - size * 0.22, size * 0.22],
+    [cx + 1, size * 0.38, cx + size * 0.22, size * 0.20]
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(bx0, by0);
+    ctx.lineTo(bx1, by1);
+    ctx.stroke();
+  }
 
   if (isPine) {
-    // Detailed conifer pine-needle boughs radiating outward
-    const boughs = 16;
+    // Rich conifer pine-needle fans radiating from woody sub-twigs
+    const boughs = 22;
     for (let b = 0; b < boughs; b++) {
-      const ang = (b / boughs) * Math.PI * 2 + (hash2(b, 1, 91) - 0.5) * 0.28;
-      const dist = size * (0.14 + hash2(b, 2, 91) * 0.26);
+      const t = b / (boughs - 1);
+      const ang = (b * 2.39996) + (hash2(b, 1, 91) - 0.5) * 0.35;
+      const dist = size * (0.08 + Math.sqrt(t) * 0.30);
       const bx = cx + Math.cos(ang) * dist;
-      const by = cy + Math.sin(ang) * dist;
-      for (let n = 0; n < 14; n++) {
-        const na = ang + (hash2(b * 17 + n, 3, 93) - 0.5) * 1.1;
-        const nLen = size * (0.09 + hash2(b * 17 + n, 4, 93) * 0.09);
-        const shade = hash2(b, n, 95);
-        const r = Math.round(32 + shade * 28);
-        const g = Math.round(68 + shade * 46);
-        const bl = Math.round(30 + shade * 20);
+      const by = cy + Math.sin(ang) * dist * 0.82;
+      for (let n = 0; n < 16; n++) {
+        const na = ang + (hash2(b * 19 + n, 3, 93) - 0.5) * 1.25;
+        const nLen = size * (0.08 + hash2(b * 19 + n, 4, 93) * 0.095);
+        const sunLit = (1.0 - by / size) * 0.55 + hash2(b, n, 95) * 0.45;
+        const r = Math.round(24 + sunLit * 34);
+        const g = Math.round(58 + sunLit * 56);
+        const bl = Math.round(26 + sunLit * 22);
         ctx.strokeStyle = `rgb(${r},${g},${bl})`;
-        ctx.lineWidth = size * 0.011;
+        ctx.lineWidth = size * 0.012;
         ctx.beginPath();
         ctx.moveTo(bx, by);
         ctx.lineTo(bx + Math.cos(na) * nLen, by + Math.sin(na) * nLen);
@@ -267,38 +280,36 @@ function makeLeafClusterTexture(size = 256, isPine = false) {
       }
     }
   } else {
-    // 36 individual veined botanical oak/meadow leaves radiating from twig tips
-    const leafCount = 36;
+    // 48 layered veined botanical oak leaves with deep interior shadow + sunlit tips
+    const leafCount = 48;
     for (let i = 0; i < leafCount; i++) {
-      const ring = i < 12 ? 0.14 : (i < 24 ? 0.26 : 0.36);
-      const ang = (i * 2.39996) + (hash2(i, 1, 47) - 0.5) * 0.35; // golden angle distribution
-      const rad = size * (ring + hash2(i, 2, 47) * 0.07);
+      const ring = i < 16 ? 0.12 : (i < 32 ? 0.25 : 0.35);
+      const ang = (i * 2.39996) + (hash2(i, 1, 47) - 0.5) * 0.40;
+      const rad = size * (ring + hash2(i, 2, 47) * 0.08);
       const lx = cx + Math.cos(ang) * rad;
-      const ly = cy + Math.sin(ang) * rad * 0.92;
-      const lLen = size * (0.115 + hash2(i, 3, 47) * 0.075);
-      const lWid = lLen * (0.46 + hash2(i, 4, 47) * 0.16);
-      const sunFactor = (1.0 - (ly / size)) * 0.55 + hash2(i, 5, 47) * 0.45;
+      const ly = cy + Math.sin(ang) * rad * 0.88;
+      const lLen = size * (0.105 + hash2(i, 3, 47) * 0.070);
+      const lWid = lLen * (0.48 + hash2(i, 4, 47) * 0.16);
+      const sunFactor = (1.0 - (ly / size)) * 0.58 + hash2(i, 5, 47) * 0.42;
 
       ctx.save();
       ctx.translate(lx, ly);
-      ctx.rotate(ang + (hash2(i, 6, 47) - 0.5) * 0.5);
+      ctx.rotate(ang + (hash2(i, 6, 47) - 0.5) * 0.55);
 
-      // Subtle petiole stem
-      ctx.strokeStyle = '#3f3422';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#3b2d1b';
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(-lLen * 0.18, 0);
       ctx.lineTo(0, 0);
       ctx.stroke();
 
-      // Botanical leaf blade with natural gradient (deeper base -> sunlit tip)
       const grad = ctx.createLinearGradient(0, -lWid, lLen, lWid);
-      const r0 = Math.round(38 + sunFactor * 36);
-      const g0 = Math.round(78 + sunFactor * 54);
-      const b0 = Math.round(26 + sunFactor * 22);
-      const r1 = Math.round(74 + sunFactor * 56);
-      const g1 = Math.round(126 + sunFactor * 54);
-      const b1 = Math.round(38 + sunFactor * 26);
+      const r0 = Math.round(30 + sunFactor * 34);
+      const g0 = Math.round(64 + sunFactor * 52);
+      const b0 = Math.round(22 + sunFactor * 18);
+      const r1 = Math.round(62 + sunFactor * 54);
+      const g1 = Math.round(112 + sunFactor * 56);
+      const b1 = Math.round(30 + sunFactor * 24);
       grad.addColorStop(0, `rgb(${r0},${g0},${b0})`);
       grad.addColorStop(1, `rgb(${r1},${g1},${b1})`);
       ctx.fillStyle = grad;
@@ -310,12 +321,11 @@ function makeLeafClusterTexture(size = 256, isPine = false) {
       ctx.closePath();
       ctx.fill();
 
-      // Crisp central midrib vein + side veins
-      ctx.strokeStyle = `rgba(${Math.min(255, r1 + 28)},${Math.min(255, g1 + 32)},${Math.min(255, b1 + 16)},0.55)`;
-      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = `rgba(${Math.min(255, r1 + 24)},${Math.min(255, g1 + 28)},${Math.min(255, b1 + 14)},0.48)`;
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.moveTo(2, 0);
-      ctx.lineTo(lLen * 0.84, 0);
+      ctx.lineTo(lLen * 0.82, 0);
       ctx.stroke();
       ctx.restore();
     }
@@ -411,32 +421,39 @@ function makeCloudPuffTexture(size = 256) {
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(size, size);
   const d = img.data;
+  const smooth = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      // Billowy cloud silhouette: flat-ish soft bottom, puffy domes on top
-      const dx = (u - 0.5) * 2.0;
-      const dy = (v - 0.56) * 2.35;
-      const baseDist = Math.hypot(dx * 0.92, dy);
-      const n = fbm2D(u, v, 5, 4, 307);
-      const n2 = fbm2D(u, v, 11, 3, 313);
-      const shape = 1.0 - baseDist + (n - 0.48) * 0.72 + (n2 - 0.5) * 0.24;
-      const alpha = Math.max(0, Math.min(1, (shape - 0.16) * 2.8));
-      // Top-down sunlight shading: bright warm cream crest -> cool blue-grey underside
-      const sunLit = Math.max(0, Math.min(1, (1.0 - v) * 1.15 + (n - 0.45) * 0.55));
-      const r = 178 + sunLit * 76;
-      const g = 192 + sunLit * 61;
-      const b = 212 + sunLit * 40;
+      // Strict radial edge mask guarantees ZERO hard rectangular quad seams in the sky
+      const ex = (u - 0.5) * 2.0;
+      const ey = (v - 0.52) * 2.15;
+      const radial = Math.hypot(ex, ey);
+      const edgeFade = smooth(0.96, 0.42, radial);
+      const n = fbm2D(u, v, 4, 4, 307);
+      const n2 = fbm2D(u, v, 9, 3, 313);
+      const puff = 1.0 - radial * 0.92 + (n - 0.5) * 0.55 + (n2 - 0.5) * 0.18;
+      const alpha = smooth(0.18, 0.62, puff) * edgeFade;
+      // Soft sunlit cumulus shading: bright warm white crest -> cool sky-blue underside
+      const sunLit = Math.max(0, Math.min(1, (1.0 - v) * 1.15 + (n - 0.46) * 0.45));
+      const r = 198 + sunLit * 57;
+      const g = 212 + sunLit * 43;
+      const b = 228 + sunLit * 27;
       const idx = (y * size + x) * 4;
       d[idx] = Math.min(255, r);
       d[idx + 1] = Math.min(255, g);
       d[idx + 2] = Math.min(255, b);
-      d[idx + 3] = Math.round(alpha * 238);
+      d[idx + 3] = Math.round(alpha * 225);
     }
   }
   ctx.putImageData(img, 0, 0);
-  return new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
 }
 
 const _texRes = _isMobInit ? 160 : 256;
@@ -454,22 +471,23 @@ const PROC_TEX = {
   grassCard: makeGrassBladeCardTexture(256),
   turfOverhang: makeTurfOverhangTexture(256, 128),
   cloudPuff: makeCloudPuffTexture(256),
+  pollenDot: makeSoftCircleTex('rgba(255, 250, 210, 0.92)', 'rgba(255, 246, 190, 0.0)', 64),
   shadowDisc: makeSoftCircleTex('rgba(12, 26, 16, 0.54)', 'rgba(12, 26, 16, 0.0)', 128),
-  mistRibbon: makeSoftCircleTex('rgba(232, 244, 255, 0.24)', 'rgba(232, 244, 255, 0.0)', 128)
+  mistRibbon: makeSoftCircleTex('rgba(224, 240, 252, 0.20)', 'rgba(224, 240, 252, 0.0)', 128)
 };
 
-// ThreeNode-style Procedural Sky Dome Shader with Sun Disc & FBM Clouds
+// Clean Realistic Atmospheric Rayleigh-Mie Sky Dome Shader (zero hard seams, smooth valley horizon)
 const skyUniforms = {
-  uTopColor: { value: new THREE.Color('#1d4b82') },
-  uMidColor: { value: new THREE.Color('#7db1d8') },
-  uBotColor: { value: new THREE.Color('#e8e4d8') },
+  uTopColor: { value: new THREE.Color('#2463a8') },
+  uMidColor: { value: new THREE.Color('#7cb8e4') },
+  uBotColor: { value: new THREE.Color('#dceaf5') },
   uSunDir: { value: new THREE.Vector3(0.45, 0.72, -0.52).normalize() },
   uSunColor: { value: new THREE.Color('#fff5dc') },
   uTime: { value: 0 }
 };
 
 function createSkyDome() {
-  const geo = new THREE.SphereGeometry(145, 40, 28);
+  const geo = new THREE.SphereGeometry(150, 48, 32);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -503,54 +521,56 @@ function createSkyDome() {
                    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
       }
       float fbm(vec2 p) {
-        float v = 0.0, a = 0.52;
+        float v = 0.0, a = 0.5;
         mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
         for (int i = 0; i < 5; i++) {
           v += a * noise(p);
-          p = rot * p * 2.04;
-          a *= 0.48;
+          p = rot * p * 2.02;
+          a *= 0.5;
         }
         return v;
       }
       void main() {
         vec3 dir = normalize(vWorldPos);
         float h = dir.y;
-        // Realistic Rayleigh zenith-to-horizon scattering + warm horizon haze
-        vec3 col = mix(uBotColor, uMidColor, smoothstep(-0.06, 0.22, h));
-        col = mix(col, uTopColor, pow(clamp(h, 0.0, 1.0), 0.65));
+        // Smooth Rayleigh zenith-to-horizon scattering + natural green-tinted valley haze below horizon
+        vec3 col = mix(uBotColor, uMidColor, smoothstep(-0.02, 0.24, h));
+        col = mix(col, uTopColor, pow(clamp(h, 0.0, 1.0), 0.68));
+        vec3 valleyGround = mix(vec3(0.36, 0.49, 0.34), uBotColor, 0.38);
+        col = mix(col, valleyGround, smoothstep(0.02, -0.18, h));
 
         vec3 sunD = normalize(uSunDir);
         float sunAmt = max(dot(dir, sunD), 0.0);
-        // Mie scattering aureole + crisp solar disc
-        col += uSunColor * pow(sunAmt, 6.0) * 0.26;
-        col += uSunColor * pow(sunAmt, 64.0) * 0.45;
-        col += uSunColor * smoothstep(0.9965, 0.9992, sunAmt) * 1.1;
+        // Gentle Mie scattering glow + solar disc
+        col += uSunColor * pow(sunAmt, 5.0) * 0.22;
+        col += uSunColor * pow(sunAmt, 48.0) * 0.36;
+        col += uSunColor * smoothstep(0.9968, 0.9993, sunAmt) * 0.95;
 
-        // High-altitude cirrus wisps + crisp domain-warped volumetric cumulus clouds
-        if (h > 0.01) {
-          vec2 cirrusUv = dir.xz / (h + 0.42) * vec2(0.85, 2.4) + vec2(uTime * 0.004, -uTime * 0.0015);
-          float cirrusN = fbm(cirrusUv * 1.4);
-          float cirrusMask = smoothstep(0.58, 0.86, cirrusN) * smoothstep(0.08, 0.30, h) * smoothstep(0.96, 0.44, h);
-          vec3 cirrusCol = mix(vec3(0.95, 0.97, 1.0), uSunColor, 0.30 + pow(sunAmt, 3.0) * 0.42);
-          col = mix(col, cirrusCol, cirrusMask * 0.30);
+        // Soft, realistic high-altitude cirrus & volumetric cumulus clouds (no sharp edges)
+        if (h > 0.02) {
+          float proj = 1.0 / (h + 0.34);
+          vec2 cirrusUv = dir.xz * proj * vec2(0.65, 1.85) + vec2(uTime * 0.003, -uTime * 0.001);
+          float cirrusN = fbm(cirrusUv * 1.3);
+          float cirrusMask = smoothstep(0.56, 0.86, cirrusN) * smoothstep(0.08, 0.28, h) * smoothstep(0.95, 0.46, h);
+          vec3 cirrusCol = mix(vec3(0.96, 0.98, 1.0), uSunColor, 0.25 + pow(sunAmt, 3.0) * 0.35);
+          col = mix(col, cirrusCol, cirrusMask * 0.26);
 
-          // Domain-warped cumulus clouds with crisp sunlit tops & soft slate-blue undersides
-          vec2 uv = dir.xz / (h + 0.24) * 1.55 + vec2(uTime * 0.010, uTime * 0.003);
-          vec2 warp = vec2(fbm(uv * 0.9 + 3.1), fbm(uv * 0.9 + 8.7)) - 0.5;
-          float baseC = fbm(uv + warp * 0.65);
-          float billow = fbm(uv * 2.8 - vec2(uTime * 0.006, 0.0));
-          float shape = baseC * 0.72 + billow * 0.28;
-          float density = smoothstep(0.49, 0.72, shape);
-          float horizonFade = smoothstep(0.015, 0.16, h) * smoothstep(0.95, 0.42, h);
+          vec2 uv = dir.xz * proj * 1.25 + vec2(uTime * 0.008, uTime * 0.002);
+          vec2 warp = vec2(fbm(uv * 0.75 + 2.3), fbm(uv * 0.75 + 7.9)) - 0.5;
+          float baseC = fbm(uv + warp * 0.55);
+          float billow = fbm(uv * 2.4 - vec2(uTime * 0.004, 0.0));
+          float shape = baseC * 0.74 + billow * 0.26;
+          float density = smoothstep(0.47, 0.76, shape);
+          float horizonFade = smoothstep(0.03, 0.20, h) * smoothstep(0.94, 0.40, h);
           float mask = density * horizonFade;
 
-          float sunSample = fbm(uv + warp * 0.65 + sunD.xz * 0.18);
-          float lit = clamp((baseC - sunSample) * 3.1 + 0.64, 0.16, 1.0);
-          vec3 shadowCol = mix(uMidColor * 0.64, vec3(0.46, 0.56, 0.69), 0.62);
-          vec3 brightCol = mix(vec3(1.0, 0.995, 0.98), uSunColor, pow(sunAmt, 2.2) * 0.58);
-          vec3 cloudCol = mix(shadowCol, brightCol, smoothstep(0.08, 0.92, lit));
-          cloudCol += uSunColor * pow(sunAmt, 10.0) * (1.0 - density * 0.55) * 0.48;
-          col = mix(col, cloudCol, mask * 0.92);
+          float sunSample = fbm(uv + warp * 0.55 + sunD.xz * 0.16);
+          float lit = clamp((baseC - sunSample) * 2.6 + 0.66, 0.22, 1.0);
+          vec3 shadowCol = mix(uMidColor * 0.78, vec3(0.58, 0.68, 0.79), 0.52);
+          vec3 brightCol = mix(vec3(1.0, 0.996, 0.985), uSunColor, pow(sunAmt, 2.2) * 0.46);
+          vec3 cloudCol = mix(shadowCol, brightCol, smoothstep(0.12, 0.90, lit));
+          cloudCol += uSunColor * pow(sunAmt, 10.0) * (1.0 - density * 0.5) * 0.35;
+          col = mix(col, cloudCol, mask * 0.88);
         }
         gl_FragColor = vec4(col, 1.0);
       }
