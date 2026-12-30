@@ -1812,6 +1812,7 @@ function createPlatformMesh(p, levelH) {
     // Real-life organic clustered meadow grass & wildflowers (natural clumps + open clearings + tint variation!)
     const clumpCount = Math.max(2, Math.min(isMobileViewport() ? 7 : 12, Math.floor(w / 2.2)));
     const tuftSpecs = [];
+    const pebbleSpecs = [];
     const platSeed = Math.round(p.x * 0.1 + p.y * 0.3);
     for (let cl = 0; cl < clumpCount; cl++) {
       // Irregular clump anchor along the platform (leaves natural open grass clearings between clumps)
@@ -1829,15 +1830,32 @@ function createPlatformMesh(p, levelH) {
         const tiltZ = (hash2(cl * 7 + b, platSeed, 59) - 0.5) * 0.22;
         tuftSpecs.push({ fx, fz, sc, ry, tiltX, tiltZ });
       }
-      // Occasional natural mossy pebble beside a clump (reuses hoisted shared geo/mat)
+      // v32: Collect natural mossy pebbles for single-draw-call InstancedMesh
       if (hash2(cl, platSeed + 17, 61) > 0.62) {
         const pScale = 0.85 + hash2(cl, 2, 67) * 0.52;
-        const rock = new THREE.Mesh(sharedPebbleGeo, sharedPebbleMat);
-        rock.position.set(cx + (hash2(cl, 3, 71) - 0.5) * 0.4, h * 0.5 + 0.04, cz - sideBias * 0.12);
-        rock.scale.set((1.2 + hash2(cl, 4, 73) * 0.5) * pScale, (0.48 + hash2(cl, 5, 79) * 0.25) * pScale, (0.9 + hash2(cl, 6, 83) * 0.4) * pScale);
-        rock.rotation.y = hash2(cl, 7, 89) * Math.PI;
-        group.add(rock);
+        pebbleSpecs.push({
+          x: cx + (hash2(cl, 3, 71) - 0.5) * 0.4,
+          y: h * 0.5 + 0.04,
+          z: cz - sideBias * 0.12,
+          sx: (1.2 + hash2(cl, 4, 73) * 0.5) * pScale,
+          sy: (0.48 + hash2(cl, 5, 79) * 0.25) * pScale,
+          sz: (0.9 + hash2(cl, 6, 83) * 0.4) * pScale,
+          ry: hash2(cl, 7, 89) * Math.PI
+        });
       }
+    }
+    if (pebbleSpecs.length > 0) {
+      const pebbleIM = new THREE.InstancedMesh(sharedPebbleGeo, sharedPebbleMat, pebbleSpecs.length);
+      for (let pi = 0; pi < pebbleSpecs.length; pi++) {
+        const ps = pebbleSpecs[pi];
+        _tmpObj3D.position.set(ps.x, ps.y, ps.z);
+        _tmpObj3D.rotation.set(0, ps.ry, 0);
+        _tmpObj3D.scale.set(ps.sx, ps.sy, ps.sz);
+        _tmpObj3D.updateMatrix();
+        pebbleIM.setMatrixAt(pi, _tmpObj3D.matrix);
+      }
+      pebbleIM.instanceMatrix.needsUpdate = true;
+      group.add(pebbleIM);
     }
     const grassCardMat = new THREE.MeshLambertMaterial({
       map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
@@ -1957,26 +1975,35 @@ function createPlatformMesh(p, levelH) {
       const boltGeo = new THREE.SphereGeometry(0.065, 6, 5);
       const boltMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.65, roughness: 0.35 });
       const boltCount = Math.max(2, Math.min(6, Math.round(w / 1.8)));
+      const boltIM = new THREE.InstancedMesh(boltGeo, boltMat, boltCount);
       for (let bi = 0; bi < boltCount; bi++) {
         const bx = -w * 0.44 + (bi / Math.max(1, boltCount - 1)) * w * 0.88;
-        const bolt = new THREE.Mesh(boltGeo, boltMat);
-        bolt.position.set(bx, h * 0.5 - capH - 0.04, depth * 0.5 + 0.13);
-        group.add(bolt);
+        _tmpObj3D.position.set(bx, h * 0.5 - capH - 0.04, depth * 0.5 + 0.13);
+        _tmpObj3D.rotation.set(0, 0, 0);
+        _tmpObj3D.scale.setScalar(1.0);
+        _tmpObj3D.updateMatrix();
+        boltIM.setMatrixAt(bi, _tmpObj3D.matrix);
       }
+      boltIM.instanceMatrix.needsUpdate = true;
+      group.add(boltIM);
     }
 
     // Chocolate glossy drip lip along front rim
     if (p.kind === 'chocolate') {
       const dripCount = Math.max(3, Math.min(10, Math.round(w / 1.1)));
       const dripGeo = new THREE.SphereGeometry(0.22, 8, 6);
+      const dripIM = new THREE.InstancedMesh(dripGeo, capMat, dripCount);
       for (let di = 0; di < dripCount; di++) {
         const dx = -w * 0.45 + (di + 0.5) * (w * 0.90 / dripCount);
         const dropLen = 0.7 + hash2(di, p.x, 41) * 1.15;
-        const drip = new THREE.Mesh(dripGeo, capMat);
-        drip.scale.set(0.85, dropLen, 0.45);
-        drip.position.set(dx, h * 0.5 - capH - dropLen * 0.08, depth * 0.5 + 0.06);
-        group.add(drip);
+        _tmpObj3D.position.set(dx, h * 0.5 - capH - dropLen * 0.08, depth * 0.5 + 0.06);
+        _tmpObj3D.rotation.set(0, 0, 0);
+        _tmpObj3D.scale.set(0.85, dropLen, 0.45);
+        _tmpObj3D.updateMatrix();
+        dripIM.setMatrixAt(di, _tmpObj3D.matrix);
       }
+      dripIM.instanceMatrix.needsUpdate = true;
+      group.add(dripIM);
     }
 
     // Instanced cliff boulders / ice crystals / stone strata on EXPOSED left & right edges
@@ -2292,19 +2319,22 @@ function loadLevel(levelId) {
       pivot.add(twistMesh);
     }
 
-    // Spiraled meadow leaves sprouting organically down the vine
+    // v32: Instanced spiraled meadow leaves down the vine (1 draw call)
     const leafGeo = new THREE.ConeGeometry(0.13, 0.34, 4);
     const leafMat = new THREE.MeshStandardMaterial({ color: '#65a30d', roughness: 0.72, flatShading: true });
     const leafCount = Math.max(4, Math.floor(vineLen / 0.58));
+    const vineLeafIM = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
     for (let li = 0; li < leafCount; li++) {
-      const lf = new THREE.Mesh(leafGeo, leafMat);
       const ly = -0.35 - li * (vineLen - 0.7) / leafCount;
       const ang = li * 2.1;
-      lf.position.set(Math.cos(ang) * 0.11, ly, Math.sin(ang) * 0.11);
-      lf.rotation.set(0.45, ang, -Math.PI * 0.36);
-      lf.scale.set(1.0, 1.0, 0.32);
-      pivot.add(lf);
+      _tmpObj3D.position.set(Math.cos(ang) * 0.11, ly, Math.sin(ang) * 0.11);
+      _tmpObj3D.rotation.set(0.45, ang, -Math.PI * 0.36);
+      _tmpObj3D.scale.set(1.0, 1.0, 0.32);
+      _tmpObj3D.updateMatrix();
+      vineLeafIM.setMatrixAt(li, _tmpObj3D.matrix);
     }
+    vineLeafIM.instanceMatrix.needsUpdate = true;
+    pivot.add(vineLeafIM);
 
     // Woven hemp-style braided grip knot + soft tassel at bottom
     const knotMat = new THREE.MeshStandardMaterial({ color: '#9a7040', roughness: 0.86 });
