@@ -687,6 +687,9 @@ const player = {
   wasGrounded: false,
   coyoteTimer: 0,
   jumpBufferTimer: 0,
+  wallCoyoteTimer: 0,
+  wallCoyoteDir: 0,
+  skidDustTimer: 0,
   onSurface: 'grass',
   wallDir: 0,
   rolling: 0,
@@ -2214,7 +2217,7 @@ function loadLevel(levelId) {
   Object.assign(player, {
     x: spX, y: spY, prevX: spX, prevY: spY,
     vx: 0, vy: 0, prevVx: 0, accelX: 0, facing: 1, grounded: false, wasGrounded: false, onSurface: 'grass',
-    coyoteTimer: 0, jumpBufferTimer: 0, rollCooldown: 0, jumpCutAllowed: false,
+    coyoteTimer: 0, jumpBufferTimer: 0, wallCoyoteTimer: 0, wallCoyoteDir: 0, skidDustTimer: 0, rollCooldown: 0, jumpCutAllowed: false,
     squashY: 1.0, squashXZ: 1.0, squashYVel: 0, camShake: 0, earLag: 0, earLagVel: 0,
     wallDir: 0, rolling: 0, rollAngle: 0, prevRollAngle: 0, rollDir: 1,
     bodyPitch: 0, bodyRoll: 0, headPitch: 0, headYaw: 0,
@@ -2813,6 +2816,8 @@ function stepPhysics(dt, time) {
   // Timers for responsive platforming (coyote time + jump buffer + roll cooldown)
   if (player.coyoteTimer > 0) player.coyoteTimer -= dt;
   if (player.jumpBufferTimer > 0) player.jumpBufferTimer -= dt;
+  if (player.wallCoyoteTimer > 0) player.wallCoyoteTimer -= dt;
+  if (player.skidDustTimer > 0) player.skidDustTimer -= dt;
   if (player.rollCooldown > 0) player.rollCooldown -= dt;
   player.wasGrounded = player.grounded;
 
@@ -2842,6 +2847,12 @@ function stepPhysics(dt, time) {
     if (reversing && player.grounded && !isIce && player.vx > 180) {
       player.vx -= 42;
       triggerSquash(0.92, -0.6);
+      if (player.skidDustTimer <= 0) {
+        player.skidDustTimer = 0.095;
+        player.earLagVel -= 2.4;
+        triggerHaptic(8);
+        spawnBurst(toWX(player.x + 10), toWY(player.y, activeLevel.height) + 0.04, 0xe7d8c0, 3, 1.5, { grav: 3.4, scale0: 0.65, scaleEnd: 0.05, life: 0.28 });
+      }
     }
     const effMaxL = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
     player.vx = Math.max(-effMaxL, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
@@ -2852,6 +2863,12 @@ function stepPhysics(dt, time) {
     if (reversing && player.grounded && !isIce && player.vx < -180) {
       player.vx += 42;
       triggerSquash(0.92, -0.6);
+      if (player.skidDustTimer <= 0) {
+        player.skidDustTimer = 0.095;
+        player.earLagVel -= 2.4;
+        triggerHaptic(8);
+        spawnBurst(toWX(player.x - 10), toWY(player.y, activeLevel.height) + 0.04, 0xe7d8c0, 3, 1.5, { grav: 3.4, scale0: 0.65, scaleEnd: 0.05, life: 0.28 });
+      }
     }
     const effMaxR = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
     player.vx = Math.min(effMaxR, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
@@ -2933,10 +2950,14 @@ function stepPhysics(dt, time) {
           player.x = p.x - player.w / 2;
           player.vx = 0;
           player.wallDir = 1;
+          player.wallCoyoteTimer = 0.115;
+          player.wallCoyoteDir = 1;
         } else if (player.vx < 0) {
           player.x = p.x + p.w + player.w / 2;
           player.vx = 0;
           player.wallDir = -1;
+          player.wallCoyoteTimer = 0.115;
+          player.wallCoyoteDir = -1;
         }
       }
     }
@@ -2992,10 +3013,20 @@ function stepPhysics(dt, time) {
           player.jumpCutAllowed = false;
         }
       } else if (player.vy < 0 && prevY - player.h >= p.y + p.h - 10 && player.y - player.h <= p.y + p.h) {
-        player.y = p.y + p.h + player.h;
-        player.vy = 0;
-        triggerSquash(0.88, -1.2);
-        addCamShake(0.06);
+        // v34: Upward ceiling corner-nudge (14px outer edge forgiveness preserves jump flow around overhangs)
+        const leftOverlap = (player.x + player.w / 2) - p.x;
+        const rightOverlap = (p.x + p.w) - (player.x - player.w / 2);
+        const cornerSnap = 14;
+        if (leftOverlap > 0 && leftOverlap <= cornerSnap && player.vx <= 60) {
+          player.x = Math.max(20, p.x - player.w / 2 - 1);
+        } else if (rightOverlap > 0 && rightOverlap <= cornerSnap && player.vx >= -60) {
+          player.x = Math.min(activeLevel.width - 20, p.x + p.w + player.w / 2 + 1);
+        } else {
+          player.y = p.y + p.h + player.h;
+          player.vy = 0;
+          triggerSquash(0.88, -1.2);
+          addCamShake(0.06);
+        }
       }
     }
   }
@@ -3173,16 +3204,21 @@ function performJump() {
   const jumpMul = heroSpec.jumpMul || 1;
   if (player.grounded || player.coyoteTimer > 0) {
     executeJumpImpulse();
-  } else if (player.wallDir !== 0) {
+  } else if (player.wallDir !== 0 || player.wallCoyoteTimer > 0) {
+    const wDir = player.wallDir !== 0 ? player.wallDir : player.wallCoyoteDir;
     player.vy = -565 * jumpMul;
-    player.vx = -player.wallDir * 365;
-    player.facing = -player.wallDir;
+    player.vx = -wDir * 365;
+    player.facing = -wDir;
     player.coyoteTimer = 0;
+    player.wallCoyoteTimer = 0;
+    player.wallCoyoteDir = 0;
     player.jumpCutAllowed = true;
     player.wallJumped = true;
+    player.earLagVel += 3.0;
     triggerSquash(1.22, 1.5);
+    triggerHaptic(14);
     SFX.jump();
-    spawnBurst(toWX(player.x), toWY(player.y - 24, activeLevel.height), 0xffffff, 7, 2.4);
+    spawnBurst(toWX(player.x + wDir * (player.w * 0.45)), toWY(player.y - 24, activeLevel.height), 0xffffff, 7, 2.4);
     questDirty = true;
     updateQuestUI();
   } else {
