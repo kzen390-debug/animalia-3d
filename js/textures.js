@@ -493,14 +493,23 @@ const skyUniforms = {
   uTime: { value: 0 }
 };
 
-function makeBakedSkyTexture(sunset = false) {
+function makeBakedSkyTexture(mood = 'day') {
+  const mode = mood === true ? 'sunset' : (mood === false ? 'day' : mood);
+  const sunset = mode === 'sunset';
+  const twilight = mode === 'twilight';
   const w = 512, h = 256;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const ctx = c.getContext('2d');
-  // Smooth Rayleigh atmospheric gradient (deep azure zenith -> soft horizon -> warm meadow haze below)
+  // Smooth Rayleigh atmospheric gradient (Day / Sunset / Starry Twilight)
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  if (sunset) {
+  if (twilight) {
+    g.addColorStop(0.00, '#090f24');
+    g.addColorStop(0.26, '#15204a');
+    g.addColorStop(0.45, '#2b336b');
+    g.addColorStop(0.56, '#48457a');
+    g.addColorStop(1.00, '#1e2845');
+  } else if (sunset) {
     g.addColorStop(0.00, '#1e2248');
     g.addColorStop(0.28, '#5a4a78');
     g.addColorStop(0.46, '#d97736');
@@ -516,26 +525,45 @@ function makeBakedSkyTexture(sunset = false) {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft sunlit cumulus cloud banks (painted once at startup -> 0ms GPU cost per frame!)
+  // v29: Crisp twinkling starfield + soft moon halo in Twilight mode
+  if (twilight) {
+    for (let s = 0; s < 88; s++) {
+      const sx = hash2(s, 5, 61) * w;
+      const sy = hash2(s, 9, 67) * (h * 0.42);
+      const sr = 0.55 + hash2(s, 13, 71) * 1.15;
+      const alpha = 0.35 + hash2(s, 17, 73) * 0.62;
+      ctx.fillStyle = s % 5 === 0 ? `rgba(191,219,254,${alpha.toFixed(2)})` : `rgba(255,253,240,${alpha.toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+    }
+    const mx = w * 0.72, my = h * 0.21;
+    const mh = ctx.createRadialGradient(mx, my, 4, mx, my, 38);
+    mh.addColorStop(0, 'rgba(224,242,254,0.55)');
+    mh.addColorStop(0.35, 'rgba(147,197,253,0.18)');
+    mh.addColorStop(1, 'rgba(147,197,253,0)');
+    ctx.fillStyle = mh;
+    ctx.beginPath(); ctx.arc(mx, my, 38, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.arc(mx, my, 8.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Soft cumulus cloud banks (painted once at startup -> 0ms GPU cost per frame!)
   for (let i = 0; i < 34; i++) {
     const cx = hash2(i, 3, 19) * w;
     const cy = h * (0.20 + hash2(i, 7, 23) * 0.27);
     const rx = 28 + hash2(i, 11, 29) * 58;
     const ry = 8 + hash2(i, 13, 31) * 18;
-    // Soft underside shadow
     const sh = ctx.createRadialGradient(cx, cy + ry * 0.22, rx * 0.1, cx, cy + ry * 0.22, rx);
-    sh.addColorStop(0, sunset ? 'rgba(180,115,95,0.22)' : 'rgba(128,158,192,0.22)');
+    sh.addColorStop(0, twilight ? 'rgba(20,28,58,0.30)' : (sunset ? 'rgba(180,115,95,0.22)' : 'rgba(128,158,192,0.22)'));
     sh.addColorStop(1, 'rgba(128,158,192,0)');
     ctx.fillStyle = sh;
     ctx.beginPath(); ctx.ellipse(cx, cy + ry * 0.22, rx, ry * 0.85, 0, 0, Math.PI * 2); ctx.fill();
-    // Sunlit white puff puffs
     for (let p = 0; p < 4; p++) {
       const px = cx + (p - 1.5) * rx * 0.34;
       const py = cy - Math.abs(p - 1.5) * ry * 0.14 + (hash2(i, p, 41) - 0.5) * ry * 0.3;
       const pr = rx * (0.34 + hash2(p, i, 47) * 0.22);
       const cg = ctx.createRadialGradient(px, py - pr * 0.15, pr * 0.08, px, py, pr);
-      cg.addColorStop(0, sunset ? 'rgba(255,236,214,0.62)' : 'rgba(255,254,250,0.68)');
-      cg.addColorStop(0.55, sunset ? 'rgba(252,216,184,0.28)' : 'rgba(244,249,255,0.32)');
+      cg.addColorStop(0, twilight ? 'rgba(148,163,218,0.28)' : (sunset ? 'rgba(255,236,214,0.62)' : 'rgba(255,254,250,0.68)'));
+      cg.addColorStop(0.55, twilight ? 'rgba(99,112,175,0.14)' : (sunset ? 'rgba(252,216,184,0.28)' : 'rgba(244,249,255,0.32)'));
       cg.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = cg;
       ctx.beginPath(); ctx.ellipse(px, py, pr, pr * 0.44, 0, 0, Math.PI * 2); ctx.fill();
@@ -547,8 +575,9 @@ function makeBakedSkyTexture(sunset = false) {
   return tex;
 }
 
-const SKY_TEX_DAY = makeBakedSkyTexture(false);
-const SKY_TEX_SUNSET = makeBakedSkyTexture(true);
+const SKY_TEX_DAY = makeBakedSkyTexture('day');
+const SKY_TEX_SUNSET = makeBakedSkyTexture('sunset');
+const SKY_TEX_TWILIGHT = makeBakedSkyTexture('twilight');
 const skyDomeMaterials = [];
 
 function createSkyDome() {
