@@ -205,6 +205,32 @@ const LEVELS = {
     jumpTargets: [],
     farmPlots: []
   },
+  'stage-06': {
+    id: 'stage-06', name: 'Stage 06', theme: 'Windmill Canopy',
+    width: 2480, height: 600,
+    platforms: [
+      { id: 'start-bluff', x: 0, y: 390, w: 460, h: 160, kind: 'grass' },
+      { id: 'ferry-1', x: 640, y: 375, w: 200, h: 38, kind: 'wood', move: { axis: 'x', range: 115, speed: 1.45, phase: 0 } },
+      { id: 'canopy-hub', x: 980, y: 375, w: 320, h: 175, kind: 'grass' },
+      { id: 'lift-spring', x: 1300, y: 375, w: 110, h: 175, kind: 'spring' },
+      { id: 'sky-lift', x: 1470, y: 270, w: 190, h: 38, kind: 'wood', move: { axis: 'y', range: 78, speed: 1.65, phase: 0.9 } },
+      { id: 'ferry-2', x: 1840, y: 245, w: 185, h: 38, kind: 'wood', move: { axis: 'x', range: 95, speed: 1.6, phase: 2.1 } },
+      { id: 'windmill-peak', x: 2120, y: 245, w: 360, h: 215, kind: 'grass' }
+    ],
+    vines: [{ x: 1750, y: 80, length: 155 }],
+    spawn: { x: 140, y: 390 },
+    burrow: { x: 110, y: 390 },
+    acorn: { x: 2330, y: 210 },
+    checkpoints: [{ x: 1120, y: 375 }],
+    coins: [
+      { x: 560, y: 325 }, { x: 680, y: 315 }, { x: 800, y: 325 },
+      { x: 1355, y: 255 }, { x: 1355, y: 195 },
+      { x: 1565, y: 165 },
+      { x: 1790, y: 185 }, { x: 1930, y: 185 },
+      { x: 2180, y: 205 }, { x: 2250, y: 205 }
+    ],
+    jumpTargets: [], farmPlots: []
+  },
   'home': {
     id: 'home', name: 'Home', theme: 'My Meadow Sandbox',
     width: 1600, height: 540, spawn: { x: 500, y: 390 },
@@ -306,6 +332,7 @@ const LEVEL_PAR_TIMES = {
   'tutorial-03': [16, 28],
   'tutorial-04': [12, 22],
   'stage-05':    [24, 38],
+  'stage-06':    [28, 44],
   'home':        [25, 45]
 };
 const RECORDS_KEY = 'animalia3d_v21_records';
@@ -671,6 +698,7 @@ const dynamicObjects = {
   fgReeds: [],
   trampolines: [],
   checkpoints: [],
+  movingPlatforms: [],
   coinsIM: null,
   coins: [],
   acornLight: null,
@@ -735,6 +763,8 @@ const player = {
   touchedSurfaces: new Set(),
   usedVine: false,
   wallJumped: false,
+  onPlatform: null,
+  rodeMover: false,
   plantedCount: 0,
   levelComplete: false,
   emoteTimer: 0,
@@ -2167,6 +2197,7 @@ function clearWorld() {
   dynamicObjects.shamanMeshes = [];
   dynamicObjects.trampolines = [];
   dynamicObjects.checkpoints = [];
+  dynamicObjects.movingPlatforms = [];
   dynamicObjects.coinsIM = null;
   dynamicObjects.coins = [];
   dynamicObjects.vineMesh = null;
@@ -2225,14 +2256,31 @@ function loadLevel(levelId) {
     hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
-    usedVine: false, wallJumped: false, plantedCount: 0, levelComplete: false,
+    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, plantedCount: 0, levelComplete: false,
     checkpoint: null, checkpointLit: false,
     wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
 
   // Build 3D Platforms
   for (const p of activeLevel.platforms) {
-    worldGroup.add(createPlatformMesh(p, activeLevel.height));
+    if (p.move) {
+      if (p.baseX === undefined) p.baseX = p.x;
+      if (p.baseY === undefined) p.baseY = p.y;
+      p.x = p.baseX;
+      p.y = p.baseY;
+      p.dx = 0;
+      p.dy = 0;
+    }
+    const pMesh = createPlatformMesh(p, activeLevel.height);
+    worldGroup.add(pMesh);
+    if (p.move) {
+      dynamicObjects.movingPlatforms.push({
+        platform: p,
+        mesh: pMesh,
+        baseWX: pMesh.position.x,
+        baseWY: pMesh.position.y
+      });
+    }
   }
 
   // v27: Build Handcrafted 3D Meadow Lantern Checkpoint Posts
@@ -2553,6 +2601,14 @@ function getLevelTasks() {
       { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
     ];
   }
+  if (currentLevelId === 'stage-06') {
+    return [
+      { label: 'Ride the moving timber ferry across the sky gap', done: player.rodeMover },
+      { label: 'Light the Canopy Lantern Checkpoint', done: player.checkpointLit },
+      { label: 'Grab the Golden Acorn on Windmill Peak', done: player.hasAcorn || player.levelComplete },
+      { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
+    ];
+  }
   return [
     { label: 'Free Play! Press Tab for Shaman Mode', done: shamanMode },
     { label: 'Click anywhere in Shaman Mode to spawn 3D props', done: shamanPlatforms.length > 0 },
@@ -2688,7 +2744,7 @@ function triggerVictory() {
   SFX.win();
   updateQuestUI();
 
-  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'home'];
+  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'home'];
   const idx = order.indexOf(currentLevelId);
   const nextId = order[(idx + 1) % order.length];
   const nextLvl = LEVELS[nextId];
@@ -2811,6 +2867,27 @@ function stepPhysics(dt, time) {
       SFX.jump();
     }
     return;
+  }
+
+  // v35: Update moving timber ferries/elevators and carry grounded player smoothly
+  if (dynamicObjects.movingPlatforms.length > 0) {
+    for (let mi = 0; mi < dynamicObjects.movingPlatforms.length; mi++) {
+      const mp = dynamicObjects.movingPlatforms[mi];
+      const p = mp.platform;
+      const off = Math.sin(levelTime * p.move.speed + (p.move.phase || 0)) * p.move.range;
+      const nx = p.move.axis === 'x' ? p.baseX + off : p.baseX;
+      const ny = p.move.axis === 'y' ? p.baseY + off : p.baseY;
+      p.dx = nx - p.x;
+      p.dy = ny - p.y;
+      p.x = nx;
+      p.y = ny;
+      mp.mesh.position.x = mp.baseWX + (p.x - p.baseX) * SCALE;
+      mp.mesh.position.y = mp.baseWY - (p.y - p.baseY) * SCALE;
+      if (player.grounded && player.onPlatform === p) {
+        player.x += p.dx;
+        player.y += p.dy;
+      }
+    }
   }
 
   // Timers for responsive platforming (coyote time + jump buffer + roll cooldown)
@@ -2968,6 +3045,7 @@ function stepPhysics(dt, time) {
   const prevVy = player.vy;
   player.y += player.vy * dt;
   player.grounded = false;
+  player.onPlatform = null;
 
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
@@ -2975,6 +3053,11 @@ function stepPhysics(dt, time) {
       if (player.vy >= 0 && prevY <= p.y + 12 && player.y >= p.y) {
         player.y = p.y;
         player.grounded = true;
+        player.onPlatform = p;
+        if (p.move && !player.rodeMover) {
+          player.rodeMover = true;
+          questDirty = true;
+        }
         player.coyoteTimer = PHYS.coyoteTime;
         player.onSurface = p.kind;
         if (!player.touchedSurfaces.has(p.kind)) {
