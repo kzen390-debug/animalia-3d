@@ -7,10 +7,10 @@ const isMobileViewport = () => window.innerWidth <= 780;
 const _isMobInit = isMobileViewport();
 
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, _isMobInit ? 1.5 : 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !_isMobInit, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, _isMobInit ? 1.15 : 1.75));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = _isMobInit ? THREE.BasicShadowMap : THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 
@@ -486,96 +486,73 @@ const skyUniforms = {
   uTime: { value: 0 }
 };
 
+function makeBakedSkyTexture(sunset = false) {
+  const w = 512, h = 256;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  // Smooth Rayleigh atmospheric gradient (deep azure zenith -> soft horizon -> warm meadow haze below)
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  if (sunset) {
+    g.addColorStop(0.00, '#1e2248');
+    g.addColorStop(0.28, '#5a4a78');
+    g.addColorStop(0.46, '#d97736');
+    g.addColorStop(0.55, '#f6cba0');
+    g.addColorStop(1.00, '#d8b498');
+  } else {
+    g.addColorStop(0.00, '#1e508c');
+    g.addColorStop(0.26, '#4f8cc9');
+    g.addColorStop(0.45, '#9bc9ea');
+    g.addColorStop(0.54, '#d9ebf7');
+    g.addColorStop(1.00, '#b8d6c2');
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft sunlit cumulus cloud banks (painted once at startup -> 0ms GPU cost per frame!)
+  for (let i = 0; i < 34; i++) {
+    const cx = hash2(i, 3, 19) * w;
+    const cy = h * (0.20 + hash2(i, 7, 23) * 0.27);
+    const rx = 28 + hash2(i, 11, 29) * 58;
+    const ry = 8 + hash2(i, 13, 31) * 18;
+    // Soft underside shadow
+    const sh = ctx.createRadialGradient(cx, cy + ry * 0.22, rx * 0.1, cx, cy + ry * 0.22, rx);
+    sh.addColorStop(0, sunset ? 'rgba(180,115,95,0.22)' : 'rgba(128,158,192,0.22)');
+    sh.addColorStop(1, 'rgba(128,158,192,0)');
+    ctx.fillStyle = sh;
+    ctx.beginPath(); ctx.ellipse(cx, cy + ry * 0.22, rx, ry * 0.85, 0, 0, Math.PI * 2); ctx.fill();
+    // Sunlit white puff puffs
+    for (let p = 0; p < 4; p++) {
+      const px = cx + (p - 1.5) * rx * 0.34;
+      const py = cy - Math.abs(p - 1.5) * ry * 0.14 + (hash2(i, p, 41) - 0.5) * ry * 0.3;
+      const pr = rx * (0.34 + hash2(p, i, 47) * 0.22);
+      const cg = ctx.createRadialGradient(px, py - pr * 0.15, pr * 0.08, px, py, pr);
+      cg.addColorStop(0, sunset ? 'rgba(255,236,214,0.62)' : 'rgba(255,254,250,0.68)');
+      cg.addColorStop(0.55, sunset ? 'rgba(252,216,184,0.28)' : 'rgba(244,249,255,0.32)');
+      cg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.ellipse(px, py, pr, pr * 0.44, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+const SKY_TEX_DAY = makeBakedSkyTexture(false);
+const SKY_TEX_SUNSET = makeBakedSkyTexture(true);
+const skyDomeMaterials = [];
+
 function createSkyDome() {
-  const geo = new THREE.SphereGeometry(150, 48, 32);
-  const mat = new THREE.ShaderMaterial({
+  const geo = new THREE.SphereGeometry(145, 24, 16);
+  const mat = new THREE.MeshBasicMaterial({
+    map: SKY_TEX_DAY,
     side: THREE.BackSide,
     depthWrite: false,
-    fog: false,
-    uniforms: skyUniforms,
-    vertexShader: `
-      varying vec3 vWorldPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uTopColor;
-      uniform vec3 uMidColor;
-      uniform vec3 uBotColor;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunColor;
-      uniform float uTime;
-      varying vec3 vWorldPos;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-      }
-      float fbm(vec2 p) {
-        float v = 0.0, a = 0.5;
-        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 5; i++) {
-          v += a * noise(p);
-          p = rot * p * 2.02;
-          a *= 0.5;
-        }
-        return v;
-      }
-      void main() {
-        vec3 dir = normalize(vWorldPos);
-        float h = dir.y;
-        // Smooth Rayleigh zenith-to-horizon scattering + natural green-tinted valley haze below horizon
-        vec3 col = mix(uBotColor, uMidColor, smoothstep(-0.02, 0.24, h));
-        col = mix(col, uTopColor, pow(clamp(h, 0.0, 1.0), 0.68));
-        vec3 valleyGround = mix(vec3(0.36, 0.49, 0.34), uBotColor, 0.38);
-        col = mix(col, valleyGround, smoothstep(0.02, -0.18, h));
-
-        vec3 sunD = normalize(uSunDir);
-        float sunAmt = max(dot(dir, sunD), 0.0);
-        // Gentle Mie scattering glow + solar disc
-        col += uSunColor * pow(sunAmt, 5.0) * 0.22;
-        col += uSunColor * pow(sunAmt, 48.0) * 0.36;
-        col += uSunColor * smoothstep(0.9968, 0.9993, sunAmt) * 0.95;
-
-        // Soft, realistic high-altitude cirrus & volumetric cumulus clouds (no sharp edges)
-        if (h > 0.02) {
-          float proj = 1.0 / (h + 0.34);
-          vec2 cirrusUv = dir.xz * proj * vec2(0.65, 1.85) + vec2(uTime * 0.003, -uTime * 0.001);
-          float cirrusN = fbm(cirrusUv * 1.3);
-          float cirrusMask = smoothstep(0.56, 0.86, cirrusN) * smoothstep(0.08, 0.28, h) * smoothstep(0.95, 0.46, h);
-          vec3 cirrusCol = mix(vec3(0.96, 0.98, 1.0), uSunColor, 0.25 + pow(sunAmt, 3.0) * 0.35);
-          col = mix(col, cirrusCol, cirrusMask * 0.26);
-
-          vec2 uv = dir.xz * proj * 1.25 + vec2(uTime * 0.008, uTime * 0.002);
-          vec2 warp = vec2(fbm(uv * 0.75 + 2.3), fbm(uv * 0.75 + 7.9)) - 0.5;
-          float baseC = fbm(uv + warp * 0.55);
-          float billow = fbm(uv * 2.4 - vec2(uTime * 0.004, 0.0));
-          float shape = baseC * 0.74 + billow * 0.26;
-          float density = smoothstep(0.47, 0.76, shape);
-          float horizonFade = smoothstep(0.03, 0.20, h) * smoothstep(0.94, 0.40, h);
-          float mask = density * horizonFade;
-
-          float sunSample = fbm(uv + warp * 0.55 + sunD.xz * 0.16);
-          float lit = clamp((baseC - sunSample) * 2.6 + 0.66, 0.22, 1.0);
-          vec3 shadowCol = mix(uMidColor * 0.78, vec3(0.58, 0.68, 0.79), 0.52);
-          vec3 brightCol = mix(vec3(1.0, 0.996, 0.985), uSunColor, pow(sunAmt, 2.2) * 0.46);
-          vec3 cloudCol = mix(shadowCol, brightCol, smoothstep(0.12, 0.90, lit));
-          cloudCol += uSunColor * pow(sunAmt, 10.0) * (1.0 - density * 0.5) * 0.35;
-          col = mix(col, cloudCol, mask * 0.88);
-        }
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `
+    fog: false
   });
+  skyDomeMaterials.push(mat);
   return new THREE.Mesh(geo, mat);
 }
 
@@ -589,7 +566,7 @@ function setupLights(targetScene) {
   const sun = new THREE.DirectionalLight('#ffecd0', 1.65);
   sun.position.set(15, 22, 16);
   sun.castShadow = true;
-  const smSize = isMobileViewport() ? 1024 : 2048;
+  const smSize = isMobileViewport() ? 512 : 1024;
   sun.shadow.mapSize.set(smSize, smSize);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.025;
