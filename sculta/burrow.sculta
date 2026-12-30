@@ -1,27 +1,89 @@
 units("cm")
 
-_arch_outer = box(50, 22, 48, z0=0) | bevel("vertical", 5, segs=3)
-_door_cut = box(24, 30, 22, z0=0)
-_door_round = cyl(12, 30, segs=28) | rot(90, 0, 0) | move(0, 0, 22)
+# 1. Smooth hillside earthen mound & lush grassy dome roof (zero harsh square cuts!)
+_mound_base = sphere(48, segs=30, rings=18) | scale(1.16, 0.88, 1.02) | move(0, 14, 10)
+_ground_cut = box(160, 160, 80, z0=-80)
+_door_cut = box(25, 44, 24, z0=0) | add(cyl(12.5, 44, segs=28) | rot(90, 0, 0) | move(0, 0, 24)) | move(0, -18, 0)
 
-frame = _arch_outer
+earth_mound = _mound_base
+  | cut(_ground_cut)
   | cut(_door_cut)
-  | cut(_door_round)
-  | mat("warm_timber", color=(0.56, 0.34, 0.18), metallic=0.0, roughness=0.76)
+  | mat("warm_earth", color=(0.56, 0.40, 0.25), metallic=0.0, roughness=0.92)
 
-roof = box(58, 28, 8, z0=48)
-  | bevel("vertical", 6, segs=3)
-  | mat("meadow_moss", color=(0.24, 0.62, 0.28), metallic=0.0, roughness=0.84)
+_grass_dome = sphere(50.5, segs=30, rings=18) | scale(1.18, 0.90, 0.98) | move(0, 14, 15)
+_grass_under = box(160, 160, 80, z0=-55)
+_grass_arch_cut = box(31, 46, 25, z0=0) | add(cyl(15.5, 46, segs=28) | rot(90, 0, 0) | move(0, 0, 25)) | move(0, -20, 0)
 
-door_void = box(24, 4, 22, z0=0)
-  | add(cyl(12, 4, segs=28) | rot(90, 0, 0) | move(0, 0, 22))
-  | move(0, 8, 0)
-  | mat("cozy_dark", color=(0.08, 0.05, 0.04), metallic=0.0, roughness=0.95)
+grass_roof = _grass_dome
+  | cut(_grass_under)
+  | cut(_grass_arch_cut)
+  | mat("meadow_moss", color=(0.28, 0.68, 0.31), metallic=0.0, roughness=0.84)
 
-lantern_post = cyl(1.5, 22, segs=14, z0=0)
-  | move(30, -4, 0)
-  | mat("warm_timber", color=(0.45, 0.26, 0.13), metallic=0.0, roughness=0.78)
+# 2. Protruding rounded stone archway & keystone framing the cozy door
+_arch_ring_out = box(35, 16, 24, z0=0) | add(cyl(17.5, 16, segs=28) | rot(90, 0, 0) | move(0, 0, 24))
+_arch_ring_in  = box(25, 24, 24, z0=0) | add(cyl(12.5, 24, segs=28) | rot(90, 0, 0) | move(0, 0, 24))
 
-lantern_glow = sphere(3.8, segs=18, rings=12)
-  | move(30, -4, 25.0)
-  | mat("lantern_gold", color=(1.0, 0.85, 0.36), metallic=0.1, roughness=0.18)
+stone_arch = _arch_ring_out
+  | cut(_arch_ring_in)
+  | move(0, -24, 0)
+  | mat("cottage_stone", color=(0.72, 0.68, 0.61), metallic=0.0, roughness=0.86)
+
+keystone = box(7.0, 9.5, 7.0, z0=38) | bevel("vertical", 1.2, segs=2) | move(0, -27.5, 0)
+  | mat("cottage_stone_hi", color=(0.80, 0.76, 0.69), metallic=0.0, roughness=0.84)
+
+# 3. Cozy arched wooden plank door with warm golden porthole window & brass knob
+door_slab = box(24.5, 4.5, 24, z0=0)
+  | add(cyl(12.2, 4.5, segs=26) | rot(90, 0, 0) | move(0, 0, 24))
+  | move(0, -20.5, 0)
+  | mat("warm_oak", color=(0.56, 0.33, 0.17), metallic=0.0, roughness=0.76)
+
+door_brace_top = box(22, 1.8, 2.6, z0=21) | move(0, -23.0, 0)
+  | mat("dark_timber", color=(0.38, 0.22, 0.11), metallic=0.0, roughness=0.78)
+door_brace_bot = box(22, 1.8, 2.6, z0=7) | move(0, -23.0, 0)
+  | mat("dark_timber", color=(0.38, 0.22, 0.11), metallic=0.0, roughness=0.78)
+
+door_knob = sphere(2.2, segs=16, rings=10) | move(7.5, -24.0, 15.5)
+  | mat("brass_gold", color=(0.95, 0.76, 0.28), metallic=0.65, roughness=0.28)
+
+window_rim = cyl(5.8, 2.2, segs=22) | rot(90, 0, 0) | move(0, -23.0, 28.5)
+  | mat("dark_timber", color=(0.38, 0.22, 0.11), metallic=0.0, roughness=0.74)
+window_glow = cyl(4.6, 2.6, segs=22) | rot(90, 0, 0) | move(0, -23.4, 28.5)
+  | mat("cozy_glow", color=(1.0, 0.88, 0.44), metallic=0.05, roughness=0.16)
+
+# 4. Cute brick & stone chimney on top-right of the grassy hill
+chimney_body = cyl(6.2, 22, segs=18, z0=45) | move(23, 8, 0)
+  | mat("chimney_brick", color=(0.68, 0.46, 0.35), metallic=0.0, roughness=0.88)
+chimney_cap = cyl(7.8, 3.6, segs=18, z0=65) | move(23, 8, 0)
+  | mat("cottage_stone_hi", color=(0.80, 0.76, 0.69), metallic=0.0, roughness=0.85)
+chimney_hole = cyl(4.2, 2.2, segs=16, z0=67.2) | move(23, 8, 0)
+  | mat("cozy_dark", color=(0.10, 0.08, 0.07), metallic=0.0, roughness=0.95)
+
+# 5. Stone threshold & front stepping stones
+threshold = box(36, 12, 3.2, z0=0) | bevel("vertical", 2.0, segs=2) | move(0, -30, 0)
+  | mat("cottage_stone", color=(0.70, 0.66, 0.59), metallic=0.0, roughness=0.90)
+step_1 = cyl(7.5, 2.4, segs=16, z0=0) | scale(1.25, 0.85, 1.0) | move(-4, -42, 0)
+  | mat("cottage_stone_hi", color=(0.78, 0.74, 0.67), metallic=0.0, roughness=0.88)
+step_2 = cyl(6.0, 2.2, segs=16, z0=0) | scale(1.2, 0.85, 1.0) | move(9, -50, 0)
+  | mat("cottage_stone", color=(0.70, 0.66, 0.59), metallic=0.0, roughness=0.88)
+
+# 6. Warm hanging timber lantern standing proudly outside on the left
+lantern_post = cyl(1.9, 36, segs=14, z0=0) | move(-34, -32, 0)
+  | mat("dark_timber", color=(0.40, 0.23, 0.12), metallic=0.0, roughness=0.78)
+lantern_arm = box(11, 2.4, 2.4, z0=34) | move(-29.5, -32, 0)
+  | mat("dark_timber", color=(0.40, 0.23, 0.12), metallic=0.0, roughness=0.78)
+lantern_cap = cone(5.4, 0.4, 4.2, segs=14, z0=30) | move(-25, -32, 0)
+  | mat("iron_dark", color=(0.22, 0.22, 0.25), metallic=0.45, roughness=0.48)
+lantern_glow = sphere(4.2, segs=18, rings=12) | move(-25, -32, 26.8)
+  | mat("lantern_gold", color=(1.0, 0.89, 0.40), metallic=0.08, roughness=0.14)
+
+# 7. Ground-flush flower bushes flanking the cottage
+bush_l = (sphere(11, segs=16, rings=10) | scale(1.15, 0.9, 0.85) | move(-38, -16, 7)) | cut(_ground_cut)
+  | mat("bush_green", color=(0.24, 0.62, 0.28), metallic=0.0, roughness=0.86)
+bush_r = (sphere(12, segs=16, rings=10) | scale(1.15, 0.95, 0.85) | move(36, -15, 7.5)) | cut(_ground_cut)
+  | mat("bush_green", color=(0.26, 0.65, 0.30), metallic=0.0, roughness=0.86)
+flower_1 = sphere(2.5, segs=10, rings=8) | move(-34, -24, 10.5)
+  | mat("flower_coral", color=(0.98, 0.48, 0.42), metallic=0.0, roughness=0.65)
+flower_2 = sphere(2.3, segs=10, rings=8) | move(33, -24, 11.5)
+  | mat("flower_sun", color=(0.99, 0.84, 0.30), metallic=0.0, roughness=0.65)
+flower_3 = sphere(2.1, segs=10, rings=8) | move(41, -21, 9.5)
+  | mat("flower_coral", color=(0.98, 0.48, 0.42), metallic=0.0, roughness=0.65)
