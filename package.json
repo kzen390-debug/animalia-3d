@@ -1,8 +1,8 @@
 {
   "name": "animalia-3d",
-  "version": "1.0.25",
+  "version": "1.0.26",
   "private": true,
-  "description": "Animalia 3D — 2.5D Sculta & Three.js Meadow Platformer with Landscape Fullscreen & Native Cloudflare In-App Updater",
+  "description": "Animalia 3D — 2.5D Sculta & Three.js Meadow Platformer with Permanent Signing Key & Native Cloudflare In-App Updater",
   "scripts": {
     "prepare:www": "node -e \"const fs=require('fs'),p=require('path');fs.rmSync('www',{recursive:true,force:true});fs.mkdirSync('www',{recursive:true});for(const item of ['index.html','css','js','assets','sculta']){if(fs.existsSync(item))fs.cpSync(item,p.join('www',item),{recursive:true});}\""
   },
