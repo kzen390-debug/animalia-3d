@@ -318,8 +318,10 @@ function enhanceScultaModel(root, modelId = '') {
 
   root.traverse((child) => {
     if (child.isMesh) {
-      child.castShadow = true;
-      child.receiveShadow = true;
+      const _cn = (child.name || '').toLowerCase();
+      const _tinyFace = _cn.includes('sclera') || _cn.includes('iris') || _cn.startsWith('eye_') || _cn.includes('sparkle') || _cn.includes('brow') || _cn.includes('nose') || _cn.includes('blush');
+      child.castShadow = !_tinyFace;
+      child.receiveShadow = !_tinyFace;
       if (child.material) {
         const baseCol = (child.material.color && child.material.color.isColor)
           ? child.material.color.clone()
@@ -605,405 +607,361 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.mistRibbons = [];
   dynamicObjects.windLeaves = [];
 
-  // Shared rolling background meadow hillside elevation so trees & hills are 100% grounded (zero floating!)
+  // Shared rolling background meadow elevation: gentle sunlit hills right behind the platforms (y ~ -0.6 to +1.8)
   function sampleHillY(wx, wz) {
-    const depthLift = Math.max(0, (-wz - 4.0) * 0.14);
-    const wave = Math.sin(wx * 0.11 + 0.6) * 0.65 + Math.cos(wx * 0.23 - 1.1) * 0.30;
-    return -0.35 + depthLift + wave;
+    const depthLift = Math.max(0, (-wz - 3.2) * 0.16);
+    const wave = Math.sin(wx * 0.10 + 0.5) * 0.55 + Math.cos(wx * 0.21 - 0.9) * 0.25;
+    return -0.55 + depthLift + wave;
   }
 
-  // Sunlit World-Space FBM Mountain & Foothill Ridges extending deeply downward (zero white/black voids!)
+  // 1. Fast Vertex-Colored Sunlit Mountain Ridges (0 per-pixel FBM shader cost -> silky 60 FPS on mobile!)
   const ridgeConfigs = [
-    { z: -14.5, y: -4.2, hAmp: 5.2, freq: 0.080, grassCol: '#5d8547', rockCol: '#81857c', hazeAmt: 0.24, seed: 12 },
-    { z: -26.0, y: -3.2, hAmp: 9.2, freq: 0.052, grassCol: '#50755b', rockCol: '#7b8792', hazeAmt: 0.46, seed: 29 },
-    { z: -42.0, y: -2.0, hAmp: 15.0, freq: 0.036, grassCol: '#607d90', rockCol: '#8b9ba9', hazeAmt: 0.66, seed: 51 }
+    { z: -18.5, y: -2.0, hAmp: 5.8, freq: 0.080, grassCol: '#699453', rockCol: '#8a9188', hazeAmt: 0.26, seed: 12 },
+    { z: -30.0, y: -1.0, hAmp: 9.8, freq: 0.052, grassCol: '#5d846c', rockCol: '#83919c', hazeAmt: 0.48, seed: 29 },
+    { z: -45.0, y:  0.2, hAmp: 15.2, freq: 0.036, grassCol: '#6c8ba0', rockCol: '#95a7b6', hazeAmt: 0.66, seed: 51 }
   ];
+  const hazeColor = new THREE.Color('#cde2f2');
+  const snowColor = new THREE.Color('#eef5fa');
+  const cGrass = new THREE.Color(), cRock = new THREE.Color(), cVert = new THREE.Color();
+
   for (const rc of ridgeConfigs) {
     const spanW = worldW + 96;
     const planeH = 34;
-    const geo = new THREE.PlaneGeometry(spanW, planeH, 72, 16);
+    const geo = new THREE.PlaneGeometry(spanW, planeH, 52, 8);
     const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    cGrass.set(rc.grassCol);
+    cRock.set(rc.rockCol);
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i);
       const vy = pos.getY(i);
-      // Only displace the upper ridge crest; lower half extends cleanly down to y = -21 so no void ever appears
       const crestT = Math.max(0, Math.min(1, (vy + 4.0) / (planeH * 0.5 + 4.0)));
-      const n = fbm2D(vx * rc.freq * 0.18 + 5, rc.seed * 0.1, 4, 4, rc.seed);
-      const crag = fbm2D(vx * rc.freq * 0.55 + 2, vy * 0.07 + 3, 6, 3, rc.seed + 7);
+      const n = fbm2D(vx * rc.freq * 0.18 + 5, rc.seed * 0.1, 4, 3, rc.seed);
+      const crag = fbm2D(vx * rc.freq * 0.55 + 2, vy * 0.07 + 3, 5, 2, rc.seed + 7);
       const ridgeH = (n * 0.72 + crag * 0.28) * rc.hAmp * Math.pow(crestT, 1.35);
-      pos.setY(i, vy * 0.58 + ridgeH);
-      pos.setZ(i, (crag - 0.5) * 2.4 * crestT);
-    }
-    geo.computeVertexNormals();
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uGrassCol: { value: new THREE.Color(rc.grassCol) },
-        uRockCol: { value: new THREE.Color(rc.rockCol) },
-        uHazeCol: { value: new THREE.Color('#cde2f2') },
-        uSunDir: skyUniforms.uSunDir,
-        uSunCol: skyUniforms.uSunColor,
-        uHazeAmt: { value: rc.hazeAmt }
-      },
-      vertexShader: `
-        varying vec3 vWorldPos;
-        varying vec3 vWorldNorm;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          vWorldNorm = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uGrassCol;
-        uniform vec3 uRockCol;
-        uniform vec3 uHazeCol;
-        uniform vec3 uSunDir;
-        uniform vec3 uSunCol;
-        uniform float uHazeAmt;
-        varying vec3 vWorldPos;
-        varying vec3 vWorldNorm;
-        float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float n2(vec2 p) {
-          vec2 i = floor(p), f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x),
-                     mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
-        }
-        float fbm(vec2 p) {
-          float v = 0.0, a = 0.5;
-          for (int i = 0; i < 4; i++) { v += a * n2(p); p *= 2.05; a *= 0.5; }
-          return v;
-        }
-        void main() {
-          vec2 wp = vWorldPos.xy * 0.22;
-          float macro = fbm(wp);
-          float detail = fbm(wp * 4.2);
-          float slope = 1.0 - clamp(abs(vWorldNorm.y), 0.0, 1.0);
-          float rockMix = smoothstep(0.46, 0.80, slope * 0.62 + macro * 0.50);
-          float ridgeLines = fbm(wp * 2.1 + vec2(0.0, macro * 1.6));
-          vec3 albedo = mix(uGrassCol * (0.78 + detail * 0.44), uRockCol * (0.80 + ridgeLines * 0.40), rockMix);
-          float highPeak = smoothstep(8.0, 14.0, vWorldPos.y) * smoothstep(0.35, 0.75, macro);
-          albedo = mix(albedo, vec3(0.92, 0.95, 0.98), highPeak * 0.52);
-          float crest = smoothstep(1.5, 8.5, vWorldPos.y);
-          albedo = mix(albedo, albedo * vec3(1.12, 1.14, 0.96), crest * 0.32);
+      const finalY = vy * 0.58 + ridgeH;
+      pos.setY(i, finalY);
+      pos.setZ(i, (crag - 0.5) * 2.0 * crestT);
 
-          vec3 N = normalize(vWorldNorm + vec3((ridgeLines - 0.5) * 0.38, (detail - 0.5) * 0.24, 0.0));
-          float ndl = max(dot(N, normalize(uSunDir)), 0.0);
-          vec3 lit = albedo * (vec3(0.50, 0.58, 0.68) + uSunCol * ndl * 0.98);
-          float lowMist = smoothstep(3.5, -6.0, vWorldPos.y) * 0.22;
-          vec3 finalCol = mix(lit, uHazeCol, clamp(uHazeAmt + lowMist, 0.0, 0.82));
-          gl_FragColor = vec4(finalCol, 1.0);
-        }
-      `
-    });
+      const rockMix = Math.max(0, Math.min(1, (crestT - 0.35) * 1.15 + (crag - 0.5) * 0.5));
+      cVert.copy(cGrass).lerp(cRock, rockMix);
+      if (finalY + rc.y > 7.5) cVert.lerp(snowColor, Math.min(0.45, (finalY + rc.y - 7.5) * 0.08));
+      const shade = 0.78 + crestT * 0.32;
+      cVert.multiplyScalar(shade).lerp(hazeColor, rc.hazeAmt);
+      colors[i * 3] = cVert.r; colors[i * 3 + 1] = cVert.g; colors[i * 3 + 2] = cVert.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(worldW * 0.5, rc.y, rc.z);
     worldGroup.add(mesh);
   }
 
-  // Sunlit Rolling Near-Background Meadow Hillside (supports every background tree & fills below-platform view!)
+  // 2. TRUE 3D HORIZONTAL ROLLING MEADOW GROUND (every tree stands directly on solid sunlit grass terrain!)
   {
-    const hillW = worldW + 72;
-    const hillDepth = 11.5;
-    const hillGeo = new THREE.PlaneGeometry(hillW, 24, 72, 14);
+    const hillW = worldW + 76;
+    const segX = 48, segZ = 10;
+    const hillGeo = new THREE.PlaneGeometry(hillW, 16, segX, segZ);
     const hPos = hillGeo.attributes.position;
+    const hColors = new Float32Array(hPos.count * 3);
+    const colNear = new THREE.Color('#66a342');
+    const colMid = new THREE.Color('#4f8a36');
+    const colFar = new THREE.Color('#5a8c4e');
+    const colSkirt = new THREE.Color('#355e28');
+    const tmpC = new THREE.Color();
+
     for (let i = 0; i < hPos.count; i++) {
       const lx = hPos.getX(i);
-      const ly = hPos.getY(i);
+      const ly = hPos.getY(i); // +8 (back) to -8 (front)
       const wx = lx + worldW * 0.5;
-      // Top edge (ly = +12) rides the exact sampleHillY curve; bottom edge extends deeply to y = -20
-      const tTop = (ly + 12) / 24; // 0 at bottom, 1 at top
-      const wz = -4.2 - tTop * hillDepth * 0.62;
-      const topY = sampleHillY(wx, wz);
-      const finalY = -19.5 + (topY + 19.5) * tTop;
-      hPos.setY(i, finalY);
-      hPos.setZ(i, wz);
+      const tBack = (ly + 8) / 16; // 0 = front edge, 1 = back edge
+      if (tBack < 0.14) {
+        // Front skirt drops deeply to y = -20 at z = -2.8 so tall mobile screens never see a bottom void!
+        const wz = -2.8;
+        const crestY = sampleHillY(wx, wz);
+        const skirtT = tBack / 0.14;
+        const finalY = -20.0 + (crestY + 20.0) * skirtT;
+        hPos.setY(i, finalY);
+        hPos.setZ(i, wz);
+        tmpC.copy(colSkirt).lerp(colNear, skirtT);
+      } else {
+        // True horizontal rolling meadow ground extending from z = -2.8 back to z = -16.8!
+        const groundT = (tBack - 0.14) / 0.86;
+        const wz = -2.8 - groundT * 14.0;
+        const finalY = sampleHillY(wx, wz);
+        hPos.setY(i, finalY);
+        hPos.setZ(i, wz);
+        const patch = 0.90 + fbm2D(wx * 0.12, wz * 0.12, 3, 2, 77) * 0.22;
+        tmpC.copy(colNear).lerp(colMid, Math.min(1, groundT * 1.15)).lerp(colFar, Math.max(0, groundT - 0.55) * 0.9);
+        tmpC.multiplyScalar(patch).lerp(hazeColor, groundT * 0.22);
+      }
+      hColors[i * 3] = tmpC.r; hColors[i * 3 + 1] = tmpC.g; hColors[i * 3 + 2] = tmpC.b;
     }
+    hillGeo.setAttribute('color', new THREE.BufferAttribute(hColors, 3));
     hillGeo.computeVertexNormals();
-    const hillMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uSunDir: skyUniforms.uSunDir,
-        uSunCol: skyUniforms.uSunColor,
-        uHazeCol: { value: new THREE.Color('#c8e0ef') }
-      },
-      vertexShader: `
-        varying vec3 vWorldPos;
-        varying vec3 vWorldNorm;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          vWorldNorm = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uSunDir;
-        uniform vec3 uSunCol;
-        uniform vec3 uHazeCol;
-        varying vec3 vWorldPos;
-        varying vec3 vWorldNorm;
-        float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float n2(vec2 p) {
-          vec2 i = floor(p), f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x),
-                     mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
-        }
-        float fbm(vec2 p) {
-          float v = 0.0, a = 0.5;
-          for (int i = 0; i < 4; i++) { v += a * n2(p); p *= 2.03; a *= 0.5; }
-          return v;
-        }
-        void main() {
-          vec2 wp = vWorldPos.xy * 0.35;
-          float n = fbm(wp);
-          float fine = fbm(wp * 4.5);
-          vec3 sunlitGrass = vec3(0.45, 0.66, 0.31);
-          vec3 meadowShade = vec3(0.28, 0.45, 0.24);
-          vec3 deepValley = vec3(0.22, 0.34, 0.22);
-          float depthT = smoothstep(1.2, -9.0, vWorldPos.y);
-          vec3 col = mix(meadowShade, sunlitGrass, clamp(n * 0.72 + fine * 0.32, 0.0, 1.0));
-          col = mix(col, deepValley, depthT * 0.68);
-          float ndl = max(dot(normalize(vWorldNorm), normalize(uSunDir)), 0.0);
-          col *= (vec3(0.54, 0.62, 0.58) + uSunCol * ndl * 0.72);
-          // Gentle aerial distance haze on the distant crest
-          float crestHaze = smoothstep(-5.5, -11.5, vWorldPos.z) * 0.20;
-          col = mix(col, uHazeCol, crestHaze);
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `
+    const hillGrassTex = PROC_TEX.grass.map.clone();
+    hillGrassTex.needsUpdate = true;
+    hillGrassTex.repeat.set(Math.max(8, Math.round(hillW / 4)), 4);
+    const hillMat = new THREE.MeshLambertMaterial({
+      map: hillGrassTex,
+      vertexColors: true
     });
     const hillMesh = new THREE.Mesh(hillGeo, hillMat);
     hillMesh.position.set(worldW * 0.5, 0, 0);
     worldGroup.add(hillMesh);
   }
 
-  // Soft low-lying valley mist ribbons drifting between mountain layers
-  for (let i = 0; i < 5; i++) {
+  // Soft low-lying valley mist ribbons (3 lightweight quads)
+  for (let i = 0; i < 3; i++) {
     const mistMat = new THREE.MeshBasicMaterial({
       map: PROC_TEX.mistRibbon,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.18,
       depthWrite: false
     });
-    const mist = new THREE.Mesh(new THREE.PlaneGeometry(22, 4.4), mistMat);
-    mist.position.set(i * (worldW / 4.5) - 4, 2.4 + (i % 2) * 1.1, -12.0 - (i % 3) * 5.0);
+    const mist = new THREE.Mesh(new THREE.PlaneGeometry(24, 4.2), mistMat);
+    mist.position.set(i * (worldW / 2.6) - 2, 2.8 + (i % 2) * 1.1, -15.5 - i * 4.5);
     worldGroup.add(mist);
     dynamicObjects.mistRibbons.push({ mesh: mist, baseY: mist.position.y, speed: 0.14 + (i % 3) * 0.05, phase: i * 1.3 });
   }
 
-  // Grounded Multi-Tier Branching Oak & Conifer Trees (real tapered boughs, forks, twigs & dense botanical foliage)
-  const barkMat = new THREE.MeshStandardMaterial({
-    color: '#6b4e38', map: PROC_TEX.wood.map, normalMap: PROC_TEX.wood.normalMap,
-    normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise),
-    roughnessMap: PROC_TEX.wood.roughnessMap, roughness: 0.92
+  // 3. INSTANCED MULTI-TIER BRANCHING FOREST (Collapses ~1,400 meshes -> 8 InstancedMesh draw calls for 60 FPS!)
+  const barkMat = new THREE.MeshLambertMaterial({
+    color: '#75563e',
+    map: PROC_TEX.wood.map
   });
-  barkMat.userData.baseNormal = 0.75;
+  const moundMat = new THREE.MeshLambertMaterial({
+    color: '#578d39',
+    map: PROC_TEX.grass.map
+  });
+  const oakLeafSun = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafOak, color: '#edf5dd', alphaTest: 0.38, side: THREE.DoubleSide });
+  const oakLeafMid = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafOak, color: '#bed4a6', alphaTest: 0.38, side: THREE.DoubleSide });
+  const oakLeafShade = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafOak, color: '#7e9b6c', alphaTest: 0.38, side: THREE.DoubleSide });
+  const pineLeafSun = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafPine, color: '#cfe0c0', alphaTest: 0.36, side: THREE.DoubleSide });
+  const pineLeafShade = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafPine, color: '#8ca87d', alphaTest: 0.36, side: THREE.DoubleSide });
+  const treeShadowMat = new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.56, depthWrite: false });
+  const rootTuftMat = new THREE.MeshLambertMaterial({ map: PROC_TEX.grassCard, color: '#9ed16b', alphaTest: 0.34, side: THREE.DoubleSide });
 
-  const oakLeafSun = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafOak, color: '#edf5dd', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.74, metalness: 0.0
-  });
-  const oakLeafMid = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafOak, color: '#bed4a6', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.80, metalness: 0.0
-  });
-  const oakLeafShade = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafOak, color: '#7e9b6c', alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.86, metalness: 0.0
-  });
-  const pineLeafSun = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafPine, color: '#cfe0c0', alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.78, metalness: 0.0
-  });
-  const pineLeafShade = new THREE.MeshStandardMaterial({
-    map: PROC_TEX.leafPine, color: '#8ca87d', alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.85, metalness: 0.0
-  });
-  const cardGeo = new THREE.PlaneGeometry(1.50, 1.50);
-  const upVec = new THREE.Vector3(0, 1, 0);
+  const branchMatrices = [];
+  const moundMatrices = [];
+  const shadowMatrices = [];
+  const tuftMatrices = [];
+  const leafBuckets = {
+    oakSun: [], oakMid: [], oakShade: [],
+    pineSun: [], pineShade: []
+  };
 
-  function addBranch(parent, p0, p1, rBot, rTop, segs = 7) {
-    const dir = new THREE.Vector3().subVectors(p1, p0);
-    const len = dir.length();
+  const _up = new THREE.Vector3(0, 1, 0);
+  const _dir = new THREE.Vector3();
+  const _mid = new THREE.Vector3();
+  const _quat = new THREE.Quaternion();
+  const _scl = new THREE.Vector3();
+  const _eul = new THREE.Euler();
+
+  function pushBranch(tx, ty, tz, p0, p1, rBot, rTop) {
+    _dir.subVectors(p1, p0);
+    const len = _dir.length();
     if (len < 0.02) return;
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, segs), barkMat);
-    mesh.position.copy(p0).addScaledVector(dir, 0.5);
-    mesh.quaternion.setFromUnitVectors(upVec, dir.clone().normalize());
-    parent.add(mesh);
-    // Subtle bark knot at fork joints so limbs connect seamlessly
-    const knot = new THREE.Mesh(new THREE.SphereGeometry(rBot * 0.96, 6, 5), barkMat);
-    knot.position.copy(p0);
-    parent.add(knot);
+    _mid.copy(p0).addScaledVector(_dir, 0.5);
+    _mid.x += tx; _mid.y += ty; _mid.z += tz;
+    _quat.setFromUnitVectors(_up, _dir.clone().normalize());
+    const rAvg = (rBot + rTop) * 0.5;
+    _scl.set(rAvg, len, rAvg);
+    branchMatrices.push(new THREE.Matrix4().compose(_mid, _quat, _scl));
   }
 
-  for (let i = 0; i < 11; i++) {
-    const tree = new THREE.Group();
-    const hScale = 0.95 + (i % 3) * 0.28;
+  function pushCard(bucket, tx, ty, tz, px, py, pz, sx, sy, sz, rx, ry, rz) {
+    _mid.set(tx + px, ty + py, tz + pz);
+    _eul.set(rx, ry, rz);
+    _quat.setFromEuler(_eul);
+    _scl.set(sx, sy, sz);
+    bucket.push(new THREE.Matrix4().compose(_mid, _quat, _scl));
+  }
+
+  const treeCount = isMobileViewport() ? 9 : 11;
+  for (let i = 0; i < treeCount; i++) {
+    const tx = i * (worldW / (treeCount - 1.2)) - 2.0;
+    const tz = -5.4 - (i % 3) * 2.4;
+    const ty = sampleHillY(tx, tz);
+    const hScale = 0.96 + (i % 3) * 0.24;
     const isPine = i % 3 === 1;
-    const lean = (i % 2 === 0 ? 1 : -1) * (0.06 + hash2(i, 2, 83) * 0.08);
+    const lean = (i % 2 === 0 ? 1 : -1) * (0.06 + hash2(i, 2, 83) * 0.07);
+
+    // Grounded grassy earth mound + dark contact shadow + root grass tufts around EVERY tree base!
+    _mid.set(tx, ty - 0.14 * hScale, tz);
+    _quat.identity();
+    _scl.set(1.35 * hScale, 0.42 * hScale, 1.15 * hScale);
+    moundMatrices.push(new THREE.Matrix4().compose(_mid, _quat, _scl));
+
+    _mid.set(tx, ty + 0.06, tz + 0.15);
+    _eul.set(-Math.PI * 0.5, 0, 0);
+    _quat.setFromEuler(_eul);
+    _scl.set(2.4 * hScale, 1.9 * hScale, 1);
+    shadowMatrices.push(new THREE.Matrix4().compose(_mid, _quat, _scl));
+
+    for (let g = 0; g < 3; g++) {
+      const ga = g * 2.1 + i * 0.7;
+      pushCard(tuftMatrices, tx, ty, tz, Math.cos(ga) * 0.52 * hScale, 0.18 * hScale, Math.sin(ga) * 0.35 * hScale + 0.18, 0.65 * hScale, 0.52 * hScale, 0.65 * hScale, 0, ga * 0.5, 0);
+    }
 
     if (isPine) {
-      // Natural slender conifer trunk (no cartoon bell-cone base!) + 7 tiers of woody whorl branches
-      const t0 = new THREE.Vector3(0, -0.35 * hScale, 0);
+      // Natural slender conifer trunk planted deep (-0.45) into the grassy mound + 6 tiers of woody branches
+      const t0 = new THREE.Vector3(0, -0.45 * hScale, 0);
       const t1 = new THREE.Vector3(lean * 0.4 * hScale, 2.2 * hScale, 0);
-      const t2 = new THREE.Vector3(lean * 0.7 * hScale, 5.1 * hScale, 0);
-      addBranch(tree, t0, t1, 0.21 * hScale, 0.13 * hScale, 8);
-      addBranch(tree, t1, t2, 0.13 * hScale, 0.028 * hScale, 7);
+      const t2 = new THREE.Vector3(lean * 0.7 * hScale, 5.0 * hScale, 0);
+      pushBranch(tx, ty, tz, t0, t1, 0.21 * hScale, 0.13 * hScale);
+      pushBranch(tx, ty, tz, t1, t2, 0.13 * hScale, 0.03 * hScale);
 
-      // Subtle grounded root buttresses tucked into the hillside
       for (let r = 0; r < 3; r++) {
         const ra = r * 2.1 + i;
-        addBranch(
-          tree,
-          new THREE.Vector3(0, 0.25 * hScale, 0),
-          new THREE.Vector3(Math.cos(ra) * 0.34 * hScale, -0.32 * hScale, Math.sin(ra) * 0.28 * hScale),
-          0.085 * hScale, 0.04 * hScale, 5
+        pushBranch(tx, ty, tz,
+          new THREE.Vector3(0, 0.24 * hScale, 0),
+          new THREE.Vector3(Math.cos(ra) * 0.38 * hScale, -0.32 * hScale, Math.sin(ra) * 0.32 * hScale),
+          0.09 * hScale, 0.04 * hScale
         );
       }
 
-      for (let tier = 0; tier < 7; tier++) {
-        const frac = tier / 6;
-        const yBase = (1.35 + frac * 3.45) * hScale;
+      const tiers = isMobileViewport() ? 5 : 6;
+      for (let tier = 0; tier < tiers; tier++) {
+        const frac = tier / (tiers - 1);
+        const yBase = (1.30 + frac * 3.45) * hScale;
         const trunkX = lean * (0.25 + frac * 0.45) * hScale;
-        const bLen = (1.42 - frac * 1.04) * hScale;
-        const bCount = tier < 4 ? 5 : (tier < 6 ? 4 : 3);
+        const bLen = (1.38 - frac * 0.98) * hScale;
+        const bCount = tier < 3 ? 4 : 3;
         for (let b = 0; b < bCount; b++) {
-          const ang = (b / bCount) * Math.PI * 2 + tier * 0.78 + i * 0.3;
+          const ang = (b / bCount) * Math.PI * 2 + tier * 0.85 + i * 0.3;
           const pStart = new THREE.Vector3(trunkX, yBase, 0);
-          const pMid = new THREE.Vector3(
-            trunkX + Math.cos(ang) * bLen * 0.58,
-            yBase - 0.16 * hScale * (1 - frac * 0.6),
-            Math.sin(ang) * bLen * 0.58
-          );
           const pTip = new THREE.Vector3(
             trunkX + Math.cos(ang) * bLen,
-            yBase - 0.04 * hScale * (1 - frac) + 0.08 * hScale,
+            yBase - 0.10 * hScale * (1 - frac),
             Math.sin(ang) * bLen
           );
-          // Real tapered woody pine branch (droops gently then upturns at tip)
-          addBranch(tree, pStart, pMid, (0.052 - frac * 0.024) * hScale, (0.032 - frac * 0.015) * hScale, 5);
-          addBranch(tree, pMid, pTip, (0.032 - frac * 0.015) * hScale, 0.012 * hScale, 5);
-
-          // Layered pine-needle boughs clothed along mid & tip of each woody branch
-          const mat = tier >= 3 ? pineLeafSun : pineLeafShade;
-          for (const [pt, scMul] of [[pMid, 0.84], [pTip, 0.68]]) {
-            const card = new THREE.Mesh(cardGeo, mat);
-            const sc = (0.98 - frac * 0.44) * scMul * hScale;
-            card.scale.set(sc * 1.15, sc * 0.78, sc);
-            card.position.copy(pt).add(new THREE.Vector3(0, 0.08 * hScale, 0));
-            card.rotation.set(0.32 - frac * 0.12, -ang + Math.PI * 0.5, (hash2(tier, b, 31) - 0.5) * 0.3);
-            tree.add(card);
-          }
+          pushBranch(tx, ty, tz, pStart, pTip, (0.048 - frac * 0.022) * hScale, 0.015 * hScale);
+          const bucket = tier >= Math.floor(tiers * 0.5) ? leafBuckets.pineSun : leafBuckets.pineShade;
+          const sc = (1.02 - frac * 0.42) * hScale;
+          pushCard(bucket, tx, ty, tz,
+            trunkX + Math.cos(ang) * bLen * 0.68,
+            yBase + 0.06 * hScale,
+            Math.sin(ang) * bLen * 0.68,
+            sc * 1.18, sc * 0.82, sc,
+            0.28 - frac * 0.10, -ang + Math.PI * 0.5, (hash2(tier, b, 31) - 0.5) * 0.28
+          );
         }
       }
-      // Pointed spire crown tip
-      const topCard = new THREE.Mesh(cardGeo, pineLeafSun);
-      topCard.scale.set(0.46 * hScale, 0.72 * hScale, 0.46 * hScale);
-      topCard.position.set(t2.x, t2.y + 0.15 * hScale, 0);
-      tree.add(topCard);
+      pushCard(leafBuckets.pineSun, tx, ty, tz, t2.x, t2.y + 0.14 * hScale, 0, 0.50 * hScale, 0.74 * hScale, 0.50 * hScale, 0, 0, 0);
     } else {
-      // Multi-tier organically branching Oak: curved trunk -> primary boughs -> secondary limbs -> twigs -> leaf crown
-      const pRoot = new THREE.Vector3(0, -0.38 * hScale, 0);
-      const pMid = new THREE.Vector3(lean * 0.65 * hScale, 1.25 * hScale, 0.04 * hScale);
-      const pFork = new THREE.Vector3(lean * 0.30 * hScale, 2.38 * hScale, -0.02 * hScale);
-      addBranch(tree, pRoot, pMid, 0.28 * hScale, 0.20 * hScale, 9);
-      addBranch(tree, pMid, pFork, 0.20 * hScale, 0.15 * hScale, 8);
+      // Multi-tier organically branching Oak: curved trunk -> root spurs -> primary boughs -> secondary limbs -> leaf crown
+      const pRoot = new THREE.Vector3(0, -0.45 * hScale, 0);
+      const pMid = new THREE.Vector3(lean * 0.60 * hScale, 1.25 * hScale, 0.04 * hScale);
+      const pFork = new THREE.Vector3(lean * 0.28 * hScale, 2.35 * hScale, -0.02 * hScale);
+      pushBranch(tx, ty, tz, pRoot, pMid, 0.28 * hScale, 0.20 * hScale);
+      pushBranch(tx, ty, tz, pMid, pFork, 0.20 * hScale, 0.15 * hScale);
 
-      // Grounded root flare spurs gripping the hillside
       for (let r = 0; r < 4; r++) {
         const ra = r * 1.57 + 0.4 + i * 0.5;
-        addBranch(
-          tree,
+        pushBranch(tx, ty, tz,
           new THREE.Vector3(Math.cos(ra) * 0.08 * hScale, 0.30 * hScale, Math.sin(ra) * 0.08 * hScale),
-          new THREE.Vector3(Math.cos(ra) * 0.46 * hScale, -0.35 * hScale, Math.sin(ra) * 0.36 * hScale),
-          0.11 * hScale, 0.045 * hScale, 6
+          new THREE.Vector3(Math.cos(ra) * 0.48 * hScale, -0.35 * hScale, Math.sin(ra) * 0.38 * hScale),
+          0.11 * hScale, 0.045 * hScale
         );
       }
 
       const tipPoints = [];
       const boughSpecs = [
         { ax: -1.18, ay: 1.05, az: 0.22, r0: 0.115, r1: 0.062 },
-        { ax: 1.22, ay: 1.12, az: -0.18, r0: 0.112, r1: 0.060 },
-        { ax: -0.35, ay: 1.38, az: -0.78, r0: 0.095, r1: 0.052 },
-        { ax: 0.32, ay: 1.34, az: 0.72, r0: 0.095, r1: 0.052 },
-        { ax: 0.06, ay: 1.55, az: 0.05, r0: 0.092, r1: 0.048 }
+        { ax:  1.22, ay: 1.12, az: -0.18, r0: 0.112, r1: 0.060 },
+        { ax: -0.35, ay: 1.38, az: -0.75, r0: 0.095, r1: 0.052 },
+        { ax:  0.32, ay: 1.34, az: 0.70, r0: 0.095, r1: 0.052 },
+        { ax:  0.06, ay: 1.52, az: 0.05, r0: 0.090, r1: 0.048 }
       ];
-
       for (let b = 0; b < boughSpecs.length; b++) {
         const bs = boughSpecs[b];
-        const bStart = pFork.clone().add(new THREE.Vector3(0, -0.22 * hScale + (b % 2) * 0.14 * hScale, 0));
+        const bStart = pFork.clone().add(new THREE.Vector3(0, -0.20 * hScale + (b % 2) * 0.12 * hScale, 0));
         const bEnd = bStart.clone().add(new THREE.Vector3(bs.ax * hScale, bs.ay * hScale, bs.az * hScale));
-        addBranch(tree, bStart, bEnd, bs.r0 * hScale, bs.r1 * hScale, 7);
+        pushBranch(tx, ty, tz, bStart, bEnd, bs.r0 * hScale, bs.r1 * hScale);
         tipPoints.push(bEnd);
 
-        // 2 secondary limbs forking off each primary bough
-        for (let s = 0; s < 2; s++) {
-          const side = s === 0 ? -1 : 1;
-          const sStart = bStart.clone().lerp(bEnd, 0.58 + s * 0.22);
+        const subLimbs = isMobileViewport() ? 1 : 2;
+        for (let s = 0; s < subLimbs; s++) {
+          const side = (s + b) % 2 === 0 ? -1 : 1;
+          const sStart = bStart.clone().lerp(bEnd, 0.62);
           const sEnd = bEnd.clone().add(new THREE.Vector3(
-            (bs.ax * 0.42 + side * 0.52) * hScale,
-            (0.55 + hash2(b, s + i, 41) * 0.35) * hScale,
-            (bs.az * 0.45 - side * 0.36) * hScale
+            (bs.ax * 0.40 + side * 0.48) * hScale,
+            (0.55 + hash2(b, s + i, 41) * 0.30) * hScale,
+            (bs.az * 0.40 - side * 0.32) * hScale
           ));
-          addBranch(tree, sStart, sEnd, bs.r1 * 0.85 * hScale, 0.022 * hScale, 5);
+          pushBranch(tx, ty, tz, sStart, sEnd, bs.r1 * 0.82 * hScale, 0.025 * hScale);
           tipPoints.push(sEnd);
         }
       }
 
-      // Shaded interior leaf core for lush canopy depth
-      const coreCount = isMobileViewport() ? 7 : 10;
+      const coreCount = isMobileViewport() ? 5 : 8;
       for (let k = 0; k < coreCount; k++) {
         const a = k * 2.39996 + i;
         const cr = (0.35 + hash2(k, i, 53) * 0.55) * hScale;
-        const coreCard = new THREE.Mesh(cardGeo, oakLeafShade);
-        coreCard.scale.setScalar((0.92 + hash2(k, i, 59) * 0.34) * hScale);
-        coreCard.position.set(
+        const sc = (0.98 + hash2(k, i, 59) * 0.34) * hScale;
+        pushCard(leafBuckets.oakShade, tx, ty, tz,
           pFork.x + Math.cos(a) * cr,
-          pFork.y + (1.05 + (hash2(k, i, 57) - 0.5) * 0.55) * hScale,
-          Math.sin(a) * cr * 0.72
+          pFork.y + (1.05 + (hash2(k, i, 57) - 0.5) * 0.52) * hScale,
+          Math.sin(a) * cr * 0.72,
+          sc, sc, sc,
+          (hash2(k, i, 51) - 0.5) * 0.55, a, (hash2(k, i, 55) - 0.5) * 0.45
         );
-        coreCard.rotation.set((hash2(k, i, 51) - 0.5) * 0.55, a, (hash2(k, i, 55) - 0.5) * 0.45);
-        tree.add(coreCard);
       }
 
-      // Botanical oak foliage sprigs anchored directly around branch & twig tips
       const sprigsPerTip = isMobileViewport() ? 2 : 3;
       for (let t = 0; t < tipPoints.length; t++) {
         const tp = tipPoints[t];
         for (let c = 0; c < sprigsPerTip; c++) {
           const ox = (hash2(t * 7 + c, i, 61) - 0.5) * 0.82 * hScale;
-          const oy = (hash2(t * 7 + c, i, 63) - 0.35) * 0.62 * hScale;
-          const oz = (hash2(t * 7 + c, i, 65) - 0.5) * 0.75 * hScale;
+          const oy = (hash2(t * 7 + c, i, 63) - 0.35) * 0.60 * hScale;
+          const oz = (hash2(t * 7 + c, i, 65) - 0.5) * 0.72 * hScale;
           const cy = tp.y + oy;
-          const mat = cy > 3.95 * hScale ? oakLeafSun : (cy > 3.30 * hScale ? oakLeafMid : oakLeafShade);
-          const card = new THREE.Mesh(cardGeo, mat);
-          const sc = (0.82 + hash2(t * 5 + c, i, 67) * 0.44) * hScale;
-          card.scale.setScalar(sc);
-          card.position.set(tp.x + ox, cy, tp.z + oz);
-          card.rotation.set(
-            (hash2(t, c + i, 71) - 0.5) * 0.65,
-            (t * 1.4 + c * 2.1) + (hash2(t, c, 73) - 0.5) * 0.7,
-            (hash2(t, c + i, 79) - 0.5) * 0.55
+          const bucket = cy > 3.90 * hScale ? leafBuckets.oakSun : (cy > 3.25 * hScale ? leafBuckets.oakMid : leafBuckets.oakShade);
+          const sc = (0.88 + hash2(t * 5 + c, i, 67) * 0.42) * hScale;
+          pushCard(bucket, tx, ty, tz, tp.x + ox, cy, tp.z + oz, sc, sc, sc,
+            (hash2(t, c + i, 71) - 0.5) * 0.62,
+            (t * 1.4 + c * 2.1) + (hash2(t, c, 73) - 0.5) * 0.65,
+            (hash2(t, c + i, 79) - 0.5) * 0.50
           );
-          tree.add(card);
         }
       }
     }
-
-    const tx = i * (worldW / 9.4) - 2.5;
-    const tz = -5.6 - (i % 3) * 2.2;
-    const ty = sampleHillY(tx, tz) - 0.10;
-    tree.position.set(tx, ty, tz);
-    worldGroup.add(tree);
-    dynamicObjects.foliage.push({ mesh: tree, phase: i * 0.9, amp: 0.016 });
   }
 
-  // Gently tumbling wind-blown natural meadow leaves
-  const leafGeo = new THREE.CircleGeometry(0.09, 6);
+  function addInstanced(geo, mat, mats) {
+    if (!mats.length) return null;
+    const im = new THREE.InstancedMesh(geo, mat, mats.length);
+    for (let k = 0; k < mats.length; k++) im.setMatrixAt(k, mats[k]);
+    im.instanceMatrix.needsUpdate = true;
+    worldGroup.add(im);
+    return im;
+  }
+
+  const branchUnitGeo = new THREE.CylinderGeometry(0.72, 1.0, 1.0, 6);
+  const moundUnitGeo = new THREE.SphereGeometry(1.0, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  const cardGeo = new THREE.PlaneGeometry(1.52, 1.52);
+  const discGeo = new THREE.PlaneGeometry(1.0, 1.0);
+  const tuftGeo = new THREE.PlaneGeometry(0.85, 0.65);
+
+  addInstanced(branchUnitGeo, barkMat, branchMatrices);
+  addInstanced(moundUnitGeo, moundMat, moundMatrices);
+  addInstanced(discGeo, treeShadowMat, shadowMatrices);
+  addInstanced(tuftGeo, rootTuftMat, tuftMatrices);
+  addInstanced(cardGeo, oakLeafSun, leafBuckets.oakSun);
+  addInstanced(cardGeo, oakLeafMid, leafBuckets.oakMid);
+  addInstanced(cardGeo, oakLeafShade, leafBuckets.oakShade);
+  addInstanced(cardGeo, pineLeafSun, leafBuckets.pineSun);
+  addInstanced(cardGeo, pineLeafShade, leafBuckets.pineShade);
+
+  // Gently tumbling wind-blown natural meadow leaves (lightweight Lambert)
+  const leafGeo = new THREE.CircleGeometry(0.09, 5);
   const leafColors = ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
-  const leafCount = isMobileViewport() ? 10 : 20;
+  const leafMats = leafColors.map(c => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }));
+  const leafCount = isMobileViewport() ? 6 : 14;
   for (let i = 0; i < leafCount; i++) {
-    const lMat = new THREE.MeshStandardMaterial({
-      color: leafColors[i % leafColors.length], side: THREE.DoubleSide, roughness: 0.62
-    });
-    const leaf = new THREE.Mesh(leafGeo, lMat);
+    const leaf = new THREE.Mesh(leafGeo, leafMats[i % leafMats.length]);
     leaf.scale.set(1.4, 0.58, 1);
     leaf.position.set(Math.random() * (worldW + 10) - 4, 2 + Math.random() * 11, (Math.random() - 0.5) * 6);
     worldGroup.add(leaf);
@@ -1018,7 +976,8 @@ function buildMeadowBackdrop(level) {
 
   // Subtle feathered sunbeam shafts (soft atmospheric glow, no harsh diagonal sky stripes)
   dynamicObjects.godRays = [];
-  for (let i = 0; i < 4; i++) {
+  const rayCount = isMobileViewport() ? 2 : 4;
+  for (let i = 0; i < rayCount; i++) {
     const rayGeo = new THREE.ConeGeometry(3.8 + (i % 2) * 0.9, 26, 28, 1, true);
     const rayMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -1207,30 +1166,26 @@ function createPlatformMesh(p, levelH) {
     frontFringe.receiveShadow = true;
     group.add(dirt, turf, frontFringe);
 
-    // Dense botanical alpha-cutout grass & wildflower tuft cards + mossy stones along meadow edge
-    const tuftCount = Math.min(26, Math.max(3, Math.floor(w / 0.85)));
-    const grassCardMat = new THREE.MeshStandardMaterial({
-      map: PROC_TEX.grassCard, alphaTest: 0.32, side: THREE.DoubleSide, roughness: 0.80
+    // Instanced botanical grass & wildflower tuft cards (1 draw call per platform instead of 52!)
+    const tuftCount = Math.min(isMobileViewport() ? 12 : 22, Math.max(3, Math.floor(w / 1.05)));
+    const grassCardMat = new THREE.MeshLambertMaterial({
+      map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
     });
-    const stoneMat = new THREE.MeshStandardMaterial({
-      color: '#86827a', normalMap: PROC_TEX.wall.normalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.86
-    });
+    const stoneMat = new THREE.MeshLambertMaterial({ color: '#86827a' });
     const tuftGeo = new THREE.PlaneGeometry(0.76, 0.54);
+    const tuftIM = new THREE.InstancedMesh(tuftGeo, grassCardMat, tuftCount * 2);
+    const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler();
     for (let f = 0; f < tuftCount; f++) {
       const fx = -w * 0.46 + (f + 0.5) * (w * 0.92 / tuftCount);
       const fz = (f % 2 === 0 ? -1.18 : 1.18) + (hash2(f, 3, 19) - 0.5) * 0.28;
-      const tuft = new THREE.Group();
-      tuft.position.set(fx, h * 0.5 + 0.22, fz);
-      const c1 = new THREE.Mesh(tuftGeo, grassCardMat);
-      c1.rotation.y = (hash2(f, 1, 19) - 0.5) * 0.6;
-      const c2 = new THREE.Mesh(tuftGeo, grassCardMat);
-      c2.rotation.y = c1.rotation.y + Math.PI * 0.46;
       const sc = 0.82 + hash2(f, 2, 19) * 0.42;
-      tuft.scale.set(sc, sc, sc);
-      tuft.add(c1, c2);
-      group.add(tuft);
-      dynamicObjects.foliage.push({ mesh: tuft, phase: fx * 1.3 + f, amp: 0.085 });
+      const ry = (hash2(f, 1, 19) - 0.5) * 0.6;
+      _tp.set(fx, h * 0.5 + 0.22, fz);
+      _ts.set(sc, sc, sc);
+      _te.set(0, ry, 0); _tq.setFromEuler(_te);
+      _tm.compose(_tp, _tq, _ts); tuftIM.setMatrixAt(f * 2, _tm);
+      _te.set(0, ry + Math.PI * 0.46, 0); _tq.setFromEuler(_te);
+      _tm.compose(_tp, _tq, _ts); tuftIM.setMatrixAt(f * 2 + 1, _tm);
 
       if (f % 6 === 2) {
         const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 1), stoneMat);
@@ -1240,6 +1195,8 @@ function createPlatformMesh(p, levelH) {
         group.add(rock);
       }
     }
+    tuftIM.instanceMatrix.needsUpdate = true;
+    group.add(tuftIM);
   } else {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth), getSurfaceMaterial(p.kind, w, h));
     mesh.receiveShadow = true;
@@ -1931,6 +1888,7 @@ function applyNodeGraphParams() {
     skyUniforms.uMidColor.value.set('#d97736');
     skyUniforms.uBotColor.value.set('#f6cba0');
     skyUniforms.uSunColor.value.set('#ffedd5');
+    for (const sm of skyDomeMaterials) sm.map = SKY_TEX_SUNSET;
     gameScene.fog.color.set('#e6b898');
     studioScene.fog.color.set('#edd0ba');
     // Sunset lighting handled by sky dome + cinema rig
@@ -1939,6 +1897,7 @@ function applyNodeGraphParams() {
     skyUniforms.uMidColor.value.set('#7cb8e4');
     skyUniforms.uBotColor.value.set('#dceaf5');
     skyUniforms.uSunColor.value.set('#fff5dc');
+    for (const sm of skyDomeMaterials) sm.map = SKY_TEX_DAY;
     gameScene.fog.color.set('#c6dceb');
     studioScene.fog.color.set('#d6e5f0');
     // Day lighting handled by sky dome + cinema rig
