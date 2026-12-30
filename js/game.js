@@ -311,7 +311,7 @@ function clearPopups() {
   }
 }
 
-function spawnPopup(wx, wy, label, kind = '') {
+function spawnPopup(wx, wy, label, kind = '', customIco = '') {
   if (!popupPool.length) initPopupPool();
   if (!popupPool.length) return;
   const p = popupPool[popupCursor];
@@ -321,7 +321,7 @@ function spawnPopup(wx, wy, label, kind = '') {
   p.life = p.maxLife;
   p.active = true;
   p.el.className = 'fx-popup' + (kind ? ' ' + kind : '');
-  p.el.innerHTML = `${POPUP_ICO_PLUS}<span>${label}</span>`;
+  p.el.innerHTML = `${customIco || POPUP_ICO_PLUS}<span>${label}</span>`;
   p.el.style.opacity = '1';
 }
 
@@ -667,6 +667,8 @@ const player = {
   plantedCount: 0,
   levelComplete: false,
   emoteTimer: 0,
+  emoteType: 'happy',
+  chimneySmokeTimer: 0,
   parts: {}
 };
 
@@ -684,6 +686,9 @@ const _pDummyCol  = new THREE.Color();
 const sharedPebbleGeo = new THREE.DodecahedronGeometry(0.15, 1);
 const sharedPebbleMat = new THREE.MeshLambertMaterial({ color: '#86827a' });
 sharedPebbleMat.userData.shared = true;
+const sharedCliffRockGeo = new THREE.DodecahedronGeometry(0.52, 0);
+const sharedCliffRockMat = new THREE.MeshStandardMaterial({ color: '#8a7a68', roughness: 0.96, metalness: 0.02, flatShading: true });
+sharedCliffRockMat.userData.shared = true;
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -1508,14 +1513,29 @@ function createPlatformMesh(p, levelH) {
     const colDeepClay = new THREE.Color('#705947');
     const colBedrock = new THREE.Color('#473b33');
     const _dc = new THREE.Color();
+    const colCliffStone = new THREE.Color('#776e64');
     for (let vi = 0; vi < dPos.count; vi++) {
-      const vx = dPos.getX(vi);
+      let vx = dPos.getX(vi);
       const vy = dPos.getY(vi);
+      let vz = dPos.getZ(vi);
       const wx = worldCenterX + vx;
-      // depthFrac: 0 at top under grass, 1 at deep bottom
       const depthFrac = Math.max(0, Math.min(1, (visualDirtH * 0.5 - vy) / Math.max(0.5, visualDirtH)));
       const macroVar = fbm2D(wx * 0.14 + 3.1, vy * 0.16 + 1.7, 3, 3, 83);
       const strataVar = fbm2D(wx * 0.08 + macroVar * 0.4, vy * 0.32, 3, 2, 89);
+
+      // Sculpt rugged natural cliff profile along left & right platform edges (keeps top rim aligned with physics)
+      const edgeFrac = Math.abs(vx) / Math.max(0.5, w * 0.5);
+      const isCliffEdge = edgeFrac > 0.92 && depthFrac > 0.04;
+      if (isCliffEdge) {
+        const edgeSign = Math.sign(vx);
+        const crag = (fbm2D(vy * 0.48 + edgeSign * 2.1, vz * 0.65 + worldCenterX * 0.1, 3, 2, 71) - 0.46);
+        const stepLedge = Math.sin(vy * 1.45 + worldCenterX * 0.3) * 0.14;
+        const undercut = depthFrac < 0.22 ? -0.14 * (depthFrac / 0.22) : (depthFrac * 0.28);
+        vx += edgeSign * (crag * 0.52 + stepLedge + undercut);
+        vz += (fbm2D(vy * 0.55, vx * 0.4, 2, 2, 73) - 0.5) * 0.24;
+        dPos.setXYZ(vi, vx, vy, vz);
+      }
+
       if (depthFrac < 0.18) {
         _dc.copy(colTopLoam).lerp(colMidEarth, depthFrac / 0.18);
       } else if (depthFrac < 0.58) {
@@ -1523,10 +1543,14 @@ function createPlatformMesh(p, levelH) {
       } else {
         _dc.copy(colDeepClay).lerp(colBedrock, (depthFrac - 0.58) / 0.42);
       }
+      if (isCliffEdge) {
+        _dc.lerp(colCliffStone, 0.38 + strataVar * 0.28);
+      }
       const blotch = 0.84 + macroVar * 0.24 + (strataVar - 0.5) * 0.16;
       _dc.multiplyScalar(blotch);
       dCols[vi * 3] = _dc.r; dCols[vi * 3 + 1] = _dc.g; dCols[vi * 3 + 2] = _dc.b;
     }
+    dirtGeo.computeVertexNormals();
     dirtGeo.setAttribute('color', new THREE.BufferAttribute(dCols, 3));
     const dirt = new THREE.Mesh(dirtGeo, dirtMat);
     dirt.position.y = -turfH * 0.5 - extraDeep * 0.5;
@@ -1547,7 +1571,50 @@ function createPlatformMesh(p, levelH) {
     const frontFringe = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.10, fringeH), overMat);
     frontFringe.position.set(0, h * 0.5 - turfH - fringeH * 0.42, (depth + 0.12) * 0.5 + 0.015);
     frontFringe.receiveShadow = true;
-    group.add(dirt, turf, frontFringe);
+    // Side cliff-lip turf overhangs (left & right) so grass naturally drapes over the rocky cliff edges
+    const sideFringeGeo = new THREE.PlaneGeometry(depth + 0.12, fringeH * 1.15);
+    const leftFringe = new THREE.Mesh(sideFringeGeo, overMat);
+    leftFringe.rotation.y = -Math.PI / 2;
+    leftFringe.position.set(-(w + 0.10) * 0.5 - 0.012, h * 0.5 - turfH - fringeH * 0.45, 0);
+    const rightFringe = new THREE.Mesh(sideFringeGeo, overMat);
+    rightFringe.rotation.y = Math.PI / 2;
+    rightFringe.position.set((w + 0.10) * 0.5 + 0.012, h * 0.5 - turfH - fringeH * 0.45, 0);
+    group.add(dirt, turf, frontFringe, leftFringe, rightFringe);
+
+    // Instanced rugged cliff-face rock outcrops along left & right cliff walls (1 draw call per grass platform!)
+    const cliffRows = isDeepGround ? (isMobileViewport() ? 6 : 9) : Math.max(2, Math.min(4, Math.ceil(dirtH / 1.2)));
+    const cliffCount = cliffRows * 2 * 2;
+    const cliffIM = new THREE.InstancedMesh(sharedCliffRockGeo, sharedCliffRockMat, cliffCount);
+    const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(), _ce = new THREE.Euler(), _cc = new THREE.Color();
+    let ci = 0;
+    const cliffTopY = h * 0.5 - turfH - 0.35;
+    const cliffSpanY = Math.min(visualDirtH - 0.6, isDeepGround ? 9.5 : dirtH);
+    for (let side = -1; side <= 1; side += 2) {
+      for (let r = 0; r < cliffRows; r++) {
+        for (let k = 0; k < 2; k++) {
+          const rf = (r + 0.2 + hash2(r * 3 + k, p.x + side * 7, 113) * 0.65) / cliffRows;
+          const cy = cliffTopY - rf * cliffSpanY;
+          const cz = (k === 0 ? 0.55 : -0.45) * (depth * 0.42) + (hash2(r, k + side * 5, 119) - 0.5) * 0.55;
+          const outX = side * (w * 0.5 - 0.08 + (hash2(r + k, p.y, 127) - 0.3) * 0.26);
+          const scX = 0.55 + hash2(r, k, 131) * 0.65;
+          const scY = 0.45 + hash2(r, k, 137) * 0.85;
+          const scZ = 0.65 + hash2(r, k, 139) * 0.75;
+          _cp.set(outX, cy, cz);
+          _ce.set(hash2(r, k, 149) * 0.8, hash2(r, k, 151) * Math.PI, hash2(r, k, 157) * 0.6);
+          _cq.setFromEuler(_ce);
+          _cs.set(scX, scY, scZ);
+          _cm.compose(_cp, _cq, _cs);
+          cliffIM.setMatrixAt(ci, _cm);
+          const shade = 0.74 + hash2(r * 5 + k, side, 163) * 0.32 - rf * 0.18;
+          _cc.setRGB(shade * 0.96, shade * 0.90, shade * 0.82);
+          cliffIM.setColorAt(ci, _cc);
+          ci++;
+        }
+      }
+    }
+    cliffIM.instanceMatrix.needsUpdate = true;
+    if (cliffIM.instanceColor) cliffIM.instanceColor.needsUpdate = true;
+    group.add(cliffIM);
 
     // Real-life organic clustered meadow grass & wildflowers (natural clumps + open clearings + tint variation!)
     const clumpCount = Math.max(2, Math.min(isMobileViewport() ? 7 : 12, Math.floor(w / 2.2)));
@@ -1641,7 +1708,7 @@ function createPlatformMesh(p, levelH) {
 
 function disposeObjectTree(root) {
   root.traverse((obj) => {
-    if (obj.geometry && obj.geometry !== sharedPebbleGeo) {
+    if (obj.geometry && obj.geometry !== sharedPebbleGeo && obj.geometry !== sharedCliffRockGeo) {
       obj.geometry.dispose();
     }
     if (!obj.material) return;
@@ -1784,12 +1851,22 @@ function loadLevel(levelId) {
   // Mount Sculta Hamster Burrow + cozy lantern point light
   dynamicObjects.burrowLight = null;
   if (activeLevel.hole) {
-    const burrow = cloneScultaModel('burrow', 1.55);
-    burrow.position.set(toWX(activeLevel.hole.x), toWY(activeLevel.hole.y, activeLevel.height), -0.35);
+    const burrow = cloneScultaModel('burrow', 1.95);
+    burrow.traverse((c) => {
+      if (c.isMesh && c.material) {
+        const nm = (c.name || '').toLowerCase();
+        if (nm.includes('glow') || nm.includes('lantern')) {
+          c.material = c.material.clone();
+          c.material.emissive = new THREE.Color('#fbbf24');
+          c.material.emissiveIntensity = 0.85;
+        }
+      }
+    });
+    burrow.position.set(toWX(activeLevel.hole.x), toWY(activeLevel.hole.y, activeLevel.height) - 0.04, -0.55);
     worldGroup.add(burrow);
     dynamicObjects.burrowMesh = burrow;
-    const bLight = new THREE.PointLight('#fb923c', 1.65, 10.5, 1.7);
-    bLight.position.set(toWX(activeLevel.hole.x), toWY(activeLevel.hole.y, activeLevel.height) + 1.15, 0.9);
+    const bLight = new THREE.PointLight('#fb923c', 1.85, 11.5, 1.6);
+    bLight.position.set(toWX(activeLevel.hole.x) - 0.35, toWY(activeLevel.hole.y, activeLevel.height) + 1.2, 0.95);
     worldGroup.add(bLight);
     dynamicObjects.burrowLight = bLight;
   }
@@ -1903,17 +1980,56 @@ function renderContextBar() {
       btn.title = e.label;
       btn.setAttribute('aria-label', e.label);
       btn.innerHTML = ICONS[e.id];
-      btn.addEventListener('click', () => triggerEmote(e.label));
+      btn.addEventListener('click', () => {
+        btn.classList.add('emote-pop');
+        setTimeout(() => btn.classList.remove('emote-pop'), 220);
+        triggerEmote(e.id, e.label);
+      });
       bar.appendChild(btn);
     }
   }
 }
 
-function triggerEmote(emoji) {
-  SFX.emote();
-  showToast(`${MODEL_CATALOG.find(m => m.id === selectedHeroId)?.name || 'Hero'} ${emoji}`);
-  if (dynamicObjects.playerMesh) {
-    player.emoteTimer = 0.55;
+const EMOTE_META = {
+  happy: { text: 'Happy!', color: 0xfde047, additive: true },
+  cheer: { text: 'Yay!!', color: 0x34d399, additive: true },
+  love:  { text: 'Love!', color: 0xfb7185, additive: true },
+  wow:   { text: 'Sparkle!', color: 0x38bdf8, additive: true },
+  sleep: { text: 'Zzz...', color: 0xc4b5fd, additive: false }
+};
+
+function triggerEmote(emoteIdOrLabel, optLabel) {
+  ensureAudio();
+  const key = EMOTE_META[emoteIdOrLabel] ? emoteIdOrLabel : (
+    emoteIdOrLabel === 'Cheer' ? 'cheer' :
+    emoteIdOrLabel === 'Love' ? 'love' :
+    emoteIdOrLabel === 'Sparkle' ? 'wow' :
+    emoteIdOrLabel === 'Rest' ? 'sleep' : 'happy'
+  );
+  const meta = EMOTE_META[key] || EMOTE_META.happy;
+  if (key === 'cheer') SFX.combo(4);
+  else if (key === 'love') SFX.combo(3);
+  else if (key === 'wow') SFX.combo(5);
+  else if (key === 'sleep') playTone(260, 0.24, 'sine', 190, 0.10);
+  else SFX.emote();
+
+  if (dynamicObjects.playerMesh && activeLevel) {
+    player.emoteType = key;
+    player.emoteTimer = 1.25;
+    if (key === 'happy' || key === 'cheer') triggerSquash(1.22, 2.0);
+    else if (key === 'love') triggerSquash(1.14, 1.2);
+    else if (key === 'wow') triggerSquash(1.28, 2.2);
+    else if (key === 'sleep') triggerSquash(0.88, -0.8);
+
+    const wx = toWX(player.x), wy = toWY(player.y, activeLevel.height);
+    spawnBurst(wx, wy + 0.95, meta.color, key === 'sleep' ? 5 : 11, key === 'sleep' ? 1.1 : 2.9, {
+      additive: meta.additive,
+      grav: key === 'sleep' ? -1.4 : 2.2,
+      scale0: 0.9,
+      scaleEnd: 0.08,
+      life: 0.60
+    });
+    spawnPopup(wx, wy + 1.48, meta.text, 'emote', (typeof ICONS !== 'undefined' && ICONS[key]) ? ICONS[key] : '');
   }
 }
 
@@ -2998,14 +3114,35 @@ function animate(now) {
         J.scarfR.rotation.y = springJ('scarfRY', turnBank * 1.1 - scarfFlutterR * 0.6, 14);
       }
 
-      // 7–10. 2-Bone Arms: Snappy Zero-Lag Drive with Overlapping Elbow Whip
-      const shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      const shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
-      const armOut = springJ('armOut', 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW, 30);
+      // 7–10. 2-Bone Arms: Snappy Zero-Lag Drive + Two-Handed Acorn Carry Pose + Emote Wave!
+      const carryingAcorn = player.hasAcorn && !isRolling;
+      const emoteWave = (!carryingAcorn && player.emoteTimer > 0 && (player.emoteType === 'cheer' || player.emoteType === 'happy' || player.emoteType === 'wow'));
+      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
+      let elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
+      let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
+
+      if (carryingAcorn) {
+        // Hold the Golden Acorn snugly in front of chest with both paws!
+        const carryBob = Math.sin(player.runPhase * 2) * 0.06 * A.runW + Math.sin(t * 3.2) * 0.03 * idleW;
+        shLT = -0.88 + carryBob;
+        shRT = -0.88 + carryBob;
+        armOutT = -0.22; // hug elbows inward around the acorn
+        elLT = -0.96;
+        elRT = -0.96;
+      } else if (emoteWave) {
+        const waveOsc = Math.sin(t * 16.0) * 0.32;
+        shLT = -1.65 + waveOsc;
+        shRT = -1.65 - waveOsc;
+        armOutT = 0.48;
+        elLT = -0.45;
+        elRT = -0.45;
+      }
+
+      const armOut = springJ('armOut', armOutT, 30);
       const shL = springJ('shL', shLT, 50);
       const shR = springJ('shR', shRT, 50);
-      const elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
-      const elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
       const elL = springJ('elL', elLT, 52);
       const elR = springJ('elR', elRT, 52);
       if (J.shoulderL) { J.shoulderL.rotation.x = shL; J.shoulderL.rotation.z = armOut; }
@@ -3036,8 +3173,9 @@ function animate(now) {
       if (J.kneeR) J.kneeR.rotation.x = kneeR;
 
       // Natural Synchronized 2.5D Eye Blink (scales centered eyeL/eyeR pivots in place — zero scale drift!)
-      if (J.eyeL) J.eyeL.scale.set(1, eyeOpenY, 1);
-      if (J.eyeR) J.eyeR.scale.set(1, eyeOpenY, 1);
+      const emoteEyeY = (player.emoteTimer > 0 && player.emoteType === 'sleep') ? Math.min(eyeOpenY, 0.28) : eyeOpenY;
+      if (J.eyeL) J.eyeL.scale.set(1, emoteEyeY, 1);
+      if (J.eyeR) J.eyeR.scale.set(1, emoteEyeY, 1);
 
       // 15. Tail: rhythmic wag & mid-air counterbalance
       const wagFreq = 3.8 + A.runW * 9.5 + A.rollW * 12;
@@ -3083,15 +3221,22 @@ function animate(now) {
       tr.mesh.position.y = tr.baseY - tr.comp * 0.14;
     }
 
-    // Animate Golden Acorn (floating bob or carried overhead!)
+    // Animate Golden Acorn: held snugly in both paws against chest when acquired!
     if (dynamicObjects.acornMesh) {
       const a = dynamicObjects.acornMesh;
       if (player.hasAcorn) {
-        a.position.set(targetX, targetY + 1.55 + Math.sin(t * 6) * 0.08, 0);
-        a.rotation.y = t * 3.2;
+        if (!a.userData.baseCarryScale) a.userData.baseCarryScale = a.scale.x || 1.0;
+        const holdScale = a.userData.baseCarryScale * 0.72;
+        a.scale.setScalar(holdScale);
+        const absVxA = Math.abs(player.vx);
+        const runBob = player.grounded && absVxA > 20 ? Math.abs(Math.sin(player.runPhase)) * 0.06 : Math.sin(t * 3.0) * 0.025;
+        const holdForward = player.facing * 0.36;
+        a.position.set(targetX + holdForward, targetY + 0.48 + runBob, 0.26);
+        a.rotation.set(0.18, player.facing * 0.45, -player.facing * 0.26);
       } else if (activeLevel.acorn) {
+        if (a.userData.baseCarryScale) a.scale.setScalar(a.userData.baseCarryScale);
         a.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.25 + Math.sin(t * 3.2) * 0.14, 0);
-        a.rotation.y = t * 1.8;
+        a.rotation.set(0, t * 1.8, 0);
       }
     }
 
@@ -3119,7 +3264,18 @@ function animate(now) {
       dynamicObjects.acornLight.intensity = 1.2 + Math.sin(t * 4.5) * 0.25;
     }
     if (dynamicObjects.burrowLight) {
-      dynamicObjects.burrowLight.intensity = 1.55 + Math.sin(t * 7.2) * 0.22;
+      dynamicObjects.burrowLight.intensity = 1.75 + Math.sin(t * 6.5) * 0.26;
+    }
+    // Cozy rising chimney smoke wisps from the storybook burrow cottage (reuses dustIM pool — 0 extra draw calls)
+    if (dynamicObjects.burrowMesh) {
+      player.chimneySmokeTimer -= dt;
+      if (player.chimneySmokeTimer <= 0) {
+        player.chimneySmokeTimer = 0.85 + Math.random() * 0.45;
+        const bm = dynamicObjects.burrowMesh;
+        spawnBurst(bm.position.x + 0.44, bm.position.y + 1.38, 0xf8fafc, 1, 0.42, {
+          grav: -0.95, scale0: 0.48, scaleEnd: 1.15, life: 1.35
+        });
+      }
     }
 
     // Wind-swaying 3D foliage, drifting valley mist & tumbling meadow leaves
