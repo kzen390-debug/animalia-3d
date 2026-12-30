@@ -53,6 +53,164 @@ jobs:
       - name: Generate Android Launcher Icons
         run: npx capacitor-assets generate --android || true
 
+      - name: Configure Landscape Lock, Fullscreen & Native In-App APK Updater Plugin
+        run: |
+          # 1. Lock MainActivity to sensorLandscape & add REQUEST_INSTALL_PACKAGES permission
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' "$MANIFEST"
+          if ! grep -q "REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
+            sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" \/>/' "$MANIFEST"
+          fi
+
+          # 2. Ensure FileProvider includes cache-path for downloaded APK updates
+          FP="android/app/src/main/res/xml/file_paths.xml"
+          mkdir -p android/app/src/main/res/xml
+          cat > "$FP" << 'XMLEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="apk_updates" path="." />
+              <external-files-path name="my_images" path="Pictures" />
+              <external-path name="external_files" path="." />
+          </paths>
+          XMLEOF
+
+          # 3. Write native AppUpdaterPlugin.java (downloads APK inside app + opens Android Package Installer)
+          PKG_DIR="android/app/src/main/java/com/animalia3d/game"
+          mkdir -p "$PKG_DIR"
+          cat > "$PKG_DIR/AppUpdaterPlugin.java" << 'JAVAEOF'
+          package com.animalia3d.game;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          @CapacitorPlugin(name = "AppUpdater")
+          public class AppUpdaterPlugin extends Plugin {
+              @PluginMethod
+              public void downloadAndInstall(PluginCall call) {
+                  String urlStr = call.getString("url");
+                  if (urlStr == null || urlStr.isEmpty()) {
+                      call.reject("Missing APK url");
+                      return;
+                  }
+                  new Thread(() -> {
+                      try {
+                          URL url = new URL(urlStr);
+                          HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                          conn.setInstanceFollowRedirects(true);
+                          conn.setRequestProperty("User-Agent", "Animalia3D-Android-Updater/1.0");
+                          conn.connect();
+                          int status = conn.getResponseCode();
+                          if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == 307 || status == 308) {
+                              String nextUrl = conn.getHeaderField("Location");
+                              conn.disconnect();
+                              conn = (HttpURLConnection) new URL(nextUrl).openConnection();
+                              conn.setInstanceFollowRedirects(true);
+                              conn.connect();
+                          }
+                          int total = conn.getContentLength();
+                          File outFile = new File(getContext().getCacheDir(), "Animalia3D-update.apk");
+                          try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(outFile)) {
+                              byte[] buf = new byte[16384];
+                              int read;
+                              long downloaded = 0;
+                              int lastPct = -1;
+                              while ((read = in.read(buf)) != -1) {
+                                  out.write(buf, 0, read);
+                                  downloaded += read;
+                                  int pct = total > 0 ? (int) ((downloaded * 100L) / total) : 50;
+                                  if (pct != lastPct && (pct % 4 == 0 || pct >= 100)) {
+                                      lastPct = pct;
+                                      JSObject prog = new JSObject();
+                                      prog.put("progress", Math.min(100, pct));
+                                      notifyListeners("downloadProgress", prog);
+                                  }
+                              }
+                          }
+                          JSObject done = new JSObject();
+                          done.put("progress", 100);
+                          notifyListeners("downloadProgress", done);
+
+                          Uri apkUri = FileProvider.getUriForFile(
+                              getContext(),
+                              getContext().getPackageName() + ".fileprovider",
+                              outFile
+                          );
+                          Intent intent = new Intent(Intent.ACTION_VIEW);
+                          intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          getActivity().runOnUiThread(() -> getContext().startActivity(intent));
+                          call.resolve();
+                      } catch (Exception e) {
+                          call.reject("Update failed: " + e.getMessage());
+                      }
+                  }).start();
+              }
+          }
+          JAVAEOF
+
+          # 4. Write MainActivity.java with Immersive Edge-to-Edge Fullscreen + AppUpdaterPlugin registration
+          cat > "$PKG_DIR/MainActivity.java" << 'MAINEOF'
+          package com.animalia3d.game;
+
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(AppUpdaterPlugin.class);
+                  super.onCreate(savedInstanceState);
+                  applyFullscreen();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) applyFullscreen();
+              }
+
+              private void applyFullscreen() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  if (ctrl != null) {
+                      ctrl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                      ctrl.hide(WindowInsetsCompat.Type.systemBars());
+                  }
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                  );
+              }
+          }
+          MAINEOF
+
       - name: Set versionName & versionCode in Gradle
         run: |
           VER=$(node -p "require('./package.json').version")
@@ -123,25 +281,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! gh release view v1.0.24 >/dev/null 2>&1; then
-            gh release create v1.0.24 Animalia3D-release.apk --title "Animalia 3D v1.0.24" --notes "Signed Android Release APK with Cloudflare In-App Updater." --latest
+          VER=$(node -p "require('./package.json').version")
+          TAG="v${VER}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" Animalia3D-release.apk \
+              --title "Animalia 3D ${TAG}" \
+              --notes "Landscape-only fullscreen Android APK with native Cloudflare in-app APK downloader & installer, larger ergonomic Left/Right controls, fixed Shaman spell pills + Delete platform tool, momentum-preserving vine swings, planting dig animation, larger walkable burrow, and richer 5-emote 3D animations." \
+              --latest
           else
-            gh release upload v1.0.24 Animalia3D-release.apk --clobber
+            gh release upload "$TAG" Animalia3D-release.apk --clobber
           fi
-          gh release view v1.0.24 --json assets -q '.assets[].browser_download_url'
-
-      - name: Publish GitHub Release (legacy disabled)
-        if: false
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.24
-          name: Animalia 3D v1.0.24
-          body: |
-            ## Animalia 3D v1.0.24 — Android Release APK
-
-            - **Cloudflare In-App Updater**: Checks `https://animalia-3d-updater.kaelbuilds-apps.workers.dev/version` automatically on launch and via **Menu → Check Updates**.
-            - **All-Surface Cliff Platforms**: Sculpted cliff edges, deep grounding, overhanging caps, ice shards, chocolate drips, and wood cross-beams.
-            - **Detailed Props & Atmosphere**: Braided meadow vine/rope, layered jump markers, timber farm plots, crisp golden pollen motes, ground contact shadows, butterflies & horizon birds.
-            - **Game Menu & Graphics Resolution**: Live resolution scaling (`Low`, `Med`, `High`, `Ultra`), Particles, Sound FX, Sky Mood, Shaman Assist, and quick Stage Jump.
-          files: Animalia3D-release.apk
-          make_latest: "true"
+          gh release view "$TAG" --json assets -q '.assets[].browser_download_url'
