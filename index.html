@@ -14,6 +14,7 @@
 
 <div id="stage-wrap">
   <canvas id="game-canvas"></canvas>
+  <div id="fx-popup-layer" class="fx-popup-layer" aria-hidden="true"></div>
 </div>
 
 <!-- Liquid Glass Top Navigation Bar -->
@@ -33,6 +34,7 @@
 
   <div class="glass-pill hud-actions">
     <span id="coin-display" class="coin-counter"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v10"/><path d="M9 10h6"/></svg> <span id="coin-num">0</span> Coins</span>
+    <span id="timer-display" class="timer-pill" title="Level Time"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg> <span id="timer-num">00:00.0</span></span>
     <button id="btn-shaman" class="icon-btn" type="button" title="Toggle Shaman Mode (Tab)"><svg class="ui-ico" viewBox="0 0 24 24"><path d="m15 4-1 1 5 5 1-1a2.8 2.8 0 0 0-5-5Z"/><path d="m13 6-9 9a2 2 0 0 0 3 3l9-9"/><path d="M4 4h2"/><path d="M5 3v2"/></svg> <span id="shaman-lbl">Shaman: Off</span></button>
     <button id="btn-restart" class="icon-btn" type="button" title="Restart Level (R)"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Restart</button>
     <button id="btn-mute" class="icon-btn" type="button" title="Toggle Sound"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg> <span id="mute-lbl">SFX On</span></button>
@@ -145,6 +147,13 @@
 <div id="victory-modal" class="victory-modal">
   <div class="victory-box">
     <h2 id="victory-title">Lesson Complete!</h2>
+    <div id="victory-stars" class="victory-stars" aria-label="Completion Stars"></div>
+    <div id="victory-stats" class="victory-stats">
+      <span class="stat-chip"><span class="stat-lbl">Time</span><strong id="victory-time">00:00.0</strong></span>
+      <span class="stat-chip"><span class="stat-lbl">Best</span><strong id="victory-best">--:--.-</strong></span>
+      <span class="stat-chip"><span class="stat-lbl">Max Combo</span><strong id="victory-combo">x1</strong></span>
+    </div>
+    <div id="victory-pb-badge" class="pb-badge hidden">New Best Time</div>
     <p id="victory-body">You carried the Golden Acorn safely home to the burrow.</p>
     <div class="studio-cta-row">
       <button id="btn-next-level" class="btn-primary" type="button">Next Lesson</button>
