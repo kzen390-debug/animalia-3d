@@ -666,6 +666,9 @@ const dynamicObjects = {
   butterflies: [],
   birdsIM: null,
   birds: [],
+  ridgeMeshes: [],
+  fgReedsIM: null,
+  fgReeds: [],
   trampolines: [],
   checkpoints: [],
   coinsIM: null,
@@ -945,6 +948,9 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.cloudsIM = null;
   dynamicObjects.firefliesIM = null;
   dynamicObjects.fireflies = [];
+  dynamicObjects.ridgeMeshes = [];
+  dynamicObjects.fgReedsIM = null;
+  dynamicObjects.fgReeds = [];
 
   // Shared rolling background meadow elevation: gentle sunlit hills right behind the platforms (y ~ -0.6 to +1.8)
   function sampleHillY(wx, wz) {
@@ -995,6 +1001,7 @@ function buildMeadowBackdrop(level) {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(worldW * 0.5, rc.y, rc.z);
     worldGroup.add(mesh);
+    dynamicObjects.ridgeMeshes.push(mesh);
   }
 
   // 2. TRUE 3D HORIZONTAL ROLLING MEADOW GROUND (every tree stands directly on solid sunlit grass terrain!)
@@ -1599,6 +1606,67 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(birdIM);
   dynamicObjects.birdsIM = birdIM;
   dynamicObjects.birds = birdList;
+
+  // v33: Instanced near-camera foreground parallax meadow reeds (1 draw call, organic diorama framing)
+  const reedGeo = new THREE.BufferGeometry();
+  const rVerts = new Float32Array([
+    -0.055, 0.00, 0.00,   0.055, 0.00, 0.00,  -0.036, 0.54, 0.03,
+     0.055, 0.00, 0.00,   0.036, 0.54, 0.03,  -0.036, 0.54, 0.03,
+    -0.036, 0.54, 0.03,   0.036, 0.54, 0.03,   0.000, 1.00, 0.11
+  ]);
+  reedGeo.setAttribute('position', new THREE.BufferAttribute(rVerts, 3));
+  reedGeo.computeVertexNormals();
+  const reedMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.88,
+    fog: false
+  });
+  const fgClusterCount = isMobileViewport() ? 7 : 12;
+  const bladesPerCluster = 4;
+  const fgTotal = fgClusterCount * bladesPerCluster;
+  const fgReedsIM = new THREE.InstancedMesh(reedGeo, reedMat, fgTotal);
+  const fgPalette = [0x1c4a2b, 0x245932, 0x2d6838, 0x173c24, 0x356e3a];
+  const fgColor = new THREE.Color();
+  const fgData = [];
+  let fgIdx = 0;
+  for (let c = 0; c < fgClusterCount; c++) {
+    const cx = 1.2 + ((c + 0.35 + hash2(c, 41, 131) * 0.45) / fgClusterCount) * Math.max(8, worldW - 2.4);
+    const cz = 2.45 + hash2(c, 43, 137) * 0.65;
+    const cy = -1.78 + hash2(c, 47, 139) * 0.24;
+    for (let b = 0; b < bladesPerCluster; b++) {
+      const fan = (b - (bladesPerCluster - 1) * 0.5) * 0.22;
+      const bx = cx + fan * 0.72 + (hash2(c * 7 + b, 53, 149) - 0.5) * 0.14;
+      const bz = cz + (hash2(c * 7 + b, 59, 151) - 0.5) * 0.16;
+      const sx = 0.85 + hash2(c * 7 + b, 61, 157) * 0.55;
+      const sy = 0.72 + hash2(c * 7 + b, 67, 163) * 0.64;
+      const rx = -0.06 + (hash2(c * 7 + b, 71, 167) - 0.5) * 0.14;
+      const ry = (hash2(c * 7 + b, 73, 173) - 0.5) * 0.75;
+      const rz = fan * 0.78 + (hash2(c * 7 + b, 79, 179) - 0.5) * 0.12;
+      _tmpObj3D.position.set(bx, cy, bz);
+      _tmpObj3D.rotation.set(rx, ry, rz);
+      _tmpObj3D.scale.set(sx, sy, 1);
+      _tmpObj3D.updateMatrix();
+      fgReedsIM.setMatrixAt(fgIdx, _tmpObj3D.matrix);
+      fgColor.setHex(fgPalette[(c + b) % fgPalette.length]);
+      fgReedsIM.setColorAt(fgIdx, fgColor);
+      fgData.push({
+        x: bx, y: cy, z: bz,
+        rx, ry, rz,
+        sx, sy,
+        phase: hash2(c * 7 + b, 83, 181) * 6.28318,
+        amp: 0.045 + hash2(c * 7 + b, 89, 191) * 0.055
+      });
+      fgIdx++;
+    }
+  }
+  fgReedsIM.instanceMatrix.needsUpdate = true;
+  if (fgReedsIM.instanceColor) fgReedsIM.instanceColor.needsUpdate = true;
+  worldGroup.add(fgReedsIM);
+  dynamicObjects.fgReedsIM = fgReedsIM;
+  dynamicObjects.fgReeds = fgData;
+  syncBackdropMood();
 }
 
 function getSurfaceMaterial(kind, w = 2, h = 1) {
@@ -2110,6 +2178,9 @@ function clearWorld() {
   dynamicObjects.butterflies = [];
   dynamicObjects.birdsIM = null;
   dynamicObjects.birds = [];
+  dynamicObjects.ridgeMeshes = [];
+  dynamicObjects.fgReedsIM = null;
+  dynamicObjects.fgReeds = [];
   dustIM = null;
   fxIM = null;
   dustPool = [];
@@ -3266,6 +3337,42 @@ function buildStudioCardDeck() {
   }
 }
 
+// v33: Synchronize mountain ridges, clouds, valley mist, birds & foreground reeds to active Sky Mood
+function syncBackdropMood() {
+  const mood = (typeof shaderState !== 'undefined' && shaderState.skyMood)
+    ? shaderState.skyMood
+    : ((typeof shaderState !== 'undefined' && shaderState.sunset) ? 'sunset' : 'day');
+  const isSunset = mood === 'sunset';
+  const isTwilight = mood === 'twilight';
+
+  const ridgeTint = isTwilight ? '#46588a' : (isSunset ? '#eab094' : '#ffffff');
+  for (let i = 0; i < dynamicObjects.ridgeMeshes.length; i++) {
+    const rm = dynamicObjects.ridgeMeshes[i];
+    if (rm && rm.material && rm.material.color) rm.material.color.set(ridgeTint);
+  }
+  if (dynamicObjects.cloudsIM && dynamicObjects.cloudsIM.material) {
+    dynamicObjects.cloudsIM.material.color.set(isTwilight ? '#5c71a8' : (isSunset ? '#ffd1a9' : '#ffffff'));
+    dynamicObjects.cloudsIM.material.opacity = isTwilight ? 0.42 : (isSunset ? 0.74 : 0.68);
+  }
+  const mistCol = isTwilight ? '#6b84c2' : (isSunset ? '#ffd5ad' : '#eef6fc');
+  const mistOp = isTwilight ? 0.15 : (isSunset ? 0.22 : 0.18);
+  for (let i = 0; i < dynamicObjects.mistRibbons.length; i++) {
+    const m = dynamicObjects.mistRibbons[i].mesh;
+    if (m && m.material) {
+      if (m.material.color) m.material.color.set(mistCol);
+      m.material.opacity = mistOp;
+    }
+  }
+  if (dynamicObjects.birdsIM && dynamicObjects.birdsIM.material) {
+    dynamicObjects.birdsIM.material.color.set(isTwilight ? '#1f2b4a' : (isSunset ? '#4d2c3e' : '#3b5870'));
+    dynamicObjects.birdsIM.material.opacity = isTwilight ? 0.45 : (isSunset ? 0.68 : 0.62);
+  }
+  if (dynamicObjects.fgReedsIM && dynamicObjects.fgReedsIM.material) {
+    dynamicObjects.fgReedsIM.material.color.set(isTwilight ? '#5a6fa3' : (isSunset ? '#c99c7a' : '#ffffff'));
+    dynamicObjects.fgReedsIM.material.opacity = isTwilight ? 0.92 : (isSunset ? 0.90 : 0.88);
+  }
+}
+
 function applyNodeGraphParams() {
   const rad = (shaderState.sunElev * Math.PI) / 180;
   const dist = 26;
@@ -3340,6 +3447,7 @@ function applyNodeGraphParams() {
     const pOn = localStorage.getItem('animalia_particles') !== '0';
     dynamicObjects.firefliesIM.visible = pOn && (isSunset || isTwilight);
   }
+  syncBackdropMood();
 
   for (const root of [studioPivot, worldGroup]) {
     root.traverse((c) => {
@@ -4299,6 +4407,19 @@ function animate(now) {
         lIM.setMatrixAt(i, _tmpObj3D.matrix);
       }
       lIM.instanceMatrix.needsUpdate = true;
+    }
+    if (dynamicObjects.fgReedsIM && dynamicObjects.fgReeds.length > 0) {
+      const rIM = dynamicObjects.fgReedsIM;
+      for (let i = 0; i < dynamicObjects.fgReeds.length; i++) {
+        const rd = dynamicObjects.fgReeds[i];
+        const sway = Math.sin(t * 1.65 + rd.phase) * rd.amp + Math.sin(t * 3.1 + rd.phase * 1.4) * (rd.amp * 0.3);
+        _tmpObj3D.position.set(rd.x, rd.y, rd.z);
+        _tmpObj3D.rotation.set(rd.rx, rd.ry, rd.rz + sway);
+        _tmpObj3D.scale.set(rd.sx, rd.sy, 1);
+        _tmpObj3D.updateMatrix();
+        rIM.setMatrixAt(i, _tmpObj3D.matrix);
+      }
+      rIM.instanceMatrix.needsUpdate = true;
     }
 
     // v21 Smooth cinema camera with directional look-ahead, tall-mobile vertical deadzone & dual-axis micro-shake
