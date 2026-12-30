@@ -680,6 +680,7 @@ const dynamicObjects = {
   godRays: [],
   foliage: [],
   mistRibbons: [],
+  mistRibbonsIM: null,
   windLeaves: [],
   windLeavesIM: null,
   cloudsIM: null,
@@ -976,6 +977,7 @@ function buildMeadowBackdrop(level) {
   const worldW = level.width * SCALE;
   dynamicObjects.foliage = [];
   dynamicObjects.mistRibbons = [];
+  dynamicObjects.mistRibbonsIM = null;
   dynamicObjects.windLeaves = [];
   dynamicObjects.windLeavesIM = null;
   dynamicObjects.cloudsIM = null;
@@ -1080,6 +1082,7 @@ function buildMeadowBackdrop(level) {
     hillGeo.setAttribute('color', new THREE.BufferAttribute(hColors, 3));
     hillGeo.computeVertexNormals();
     const hillGrassTex = PROC_TEX.grass.map.clone();
+    hillGrassTex.userData = { isClone: true };
     hillGrassTex.needsUpdate = true;
     hillGrassTex.repeat.set(Math.max(4, Math.round(hillW / 10)), 2);
     const hillMat = new THREE.MeshLambertMaterial({
@@ -1091,19 +1094,28 @@ function buildMeadowBackdrop(level) {
     worldGroup.add(hillMesh);
   }
 
-  // Soft low-lying valley mist ribbons (3 lightweight quads)
+  // v36: Instanced valley mist ribbons (collapses 3 separate quads & materials into 1 draw call)
+  const mistMat = new THREE.MeshBasicMaterial({
+    map: PROC_TEX.mistRibbon,
+    transparent: true,
+    opacity: 0.18,
+    depthWrite: false
+  });
+  const mistIM = new THREE.InstancedMesh(new THREE.PlaneGeometry(24, 4.2), mistMat, 3);
   for (let i = 0; i < 3; i++) {
-    const mistMat = new THREE.MeshBasicMaterial({
-      map: PROC_TEX.mistRibbon,
-      transparent: true,
-      opacity: 0.18,
-      depthWrite: false
-    });
-    const mist = new THREE.Mesh(new THREE.PlaneGeometry(24, 4.2), mistMat);
-    mist.position.set(i * (worldW / 2.6) - 2, 2.8 + (i % 2) * 1.1, -15.5 - i * 4.5);
-    worldGroup.add(mist);
-    dynamicObjects.mistRibbons.push({ mesh: mist, baseY: mist.position.y, speed: 0.14 + (i % 3) * 0.05, phase: i * 1.3 });
+    const mx = i * (worldW / 2.6) - 2;
+    const my = 2.8 + (i % 2) * 1.1;
+    const mz = -15.5 - i * 4.5;
+    _tmpObj3D.position.set(mx, my, mz);
+    _tmpObj3D.rotation.set(0, 0, 0);
+    _tmpObj3D.scale.set(1, 1, 1);
+    _tmpObj3D.updateMatrix();
+    mistIM.setMatrixAt(i, _tmpObj3D.matrix);
+    dynamicObjects.mistRibbons.push({ x: mx, y: my, z: mz, baseY: my, speed: 0.14 + (i % 3) * 0.05, phase: i * 1.3 });
   }
+  mistIM.instanceMatrix.needsUpdate = true;
+  worldGroup.add(mistIM);
+  dynamicObjects.mistRibbonsIM = mistIM;
 
   // 3. INSTANCED MULTI-TIER BRANCHING FOREST (Collapses ~1,400 meshes -> 8 InstancedMesh draw calls for 60 FPS!)
   const barkMat = new THREE.MeshLambertMaterial({
@@ -1707,6 +1719,7 @@ function getSurfaceMaterial(kind, w = 2, h = 1) {
   const repY = Math.max(1, Math.round(h / 1.8));
   const cloneSet = (set) => {
     const m = set.map.clone(), n = set.normalMap.clone(), r = set.roughnessMap.clone();
+    m.userData = { isClone: true }; n.userData = { isClone: true }; r.userData = { isClone: true };
     m.repeat.set(repX, repY); n.repeat.set(repX, repY); r.repeat.set(repX, repY);
     m.needsUpdate = n.needsUpdate = r.needsUpdate = true;
     return { m, n, r };
@@ -1770,6 +1783,7 @@ function createPlatformMesh(p, levelH) {
     const uvOffY = hash2(p.y, p.x, 17);
     const dMap = PROC_TEX.dirt.map.clone(), dNorm = PROC_TEX.dirt.normalMap.clone(), dRough = PROC_TEX.dirt.roughnessMap.clone();
     for (const t of [dMap, dNorm, dRough]) {
+      t.userData = { isClone: true };
       t.repeat.set(Math.max(1, w / 4.8), Math.max(1, visualDirtH / 4.8));
       t.offset.set(uvOffX, uvOffY);
       t.needsUpdate = true;
@@ -1784,6 +1798,7 @@ function createPlatformMesh(p, levelH) {
 
     const gMap = PROC_TEX.grass.map.clone(), gNorm = PROC_TEX.grass.normalMap.clone(), gRough = PROC_TEX.grass.roughnessMap.clone();
     for (const t of [gMap, gNorm, gRough]) {
+      t.userData = { isClone: true };
       t.repeat.set(Math.max(1, w / 3.8), 1.2);
       t.offset.set(uvOffX, uvOffY);
       t.needsUpdate = true;
@@ -1856,6 +1871,7 @@ function createPlatformMesh(p, levelH) {
 
     // Organic alpha-cutout hanging mossy turf fringe draping over the soil bank (replaces artificial box/pipe edge!)
     const overTex = PROC_TEX.turfOverhang.clone();
+    overTex.userData = { isClone: true };
     overTex.repeat.set(Math.max(1, Math.round(w / 1.8)), 1);
     overTex.needsUpdate = true;
     const overMat = new THREE.MeshStandardMaterial({
@@ -2198,6 +2214,8 @@ function clearWorld() {
   dynamicObjects.trampolines = [];
   dynamicObjects.checkpoints = [];
   dynamicObjects.movingPlatforms = [];
+  dynamicObjects.mistRibbons = [];
+  dynamicObjects.mistRibbonsIM = null;
   dynamicObjects.coinsIM = null;
   dynamicObjects.coins = [];
   dynamicObjects.vineMesh = null;
@@ -3473,14 +3491,9 @@ function syncBackdropMood() {
     dynamicObjects.cloudsIM.material.color.set(isTwilight ? '#5c71a8' : (isSunset ? '#ffd1a9' : '#ffffff'));
     dynamicObjects.cloudsIM.material.opacity = isTwilight ? 0.42 : (isSunset ? 0.74 : 0.68);
   }
-  const mistCol = isTwilight ? '#6b84c2' : (isSunset ? '#ffd5ad' : '#eef6fc');
-  const mistOp = isTwilight ? 0.15 : (isSunset ? 0.22 : 0.18);
-  for (let i = 0; i < dynamicObjects.mistRibbons.length; i++) {
-    const m = dynamicObjects.mistRibbons[i].mesh;
-    if (m && m.material) {
-      if (m.material.color) m.material.color.set(mistCol);
-      m.material.opacity = mistOp;
-    }
+  if (dynamicObjects.mistRibbonsIM && dynamicObjects.mistRibbonsIM.material) {
+    dynamicObjects.mistRibbonsIM.material.color.set(isTwilight ? '#6b84c2' : (isSunset ? '#ffd5ad' : '#eef6fc'));
+    dynamicObjects.mistRibbonsIM.material.opacity = isTwilight ? 0.15 : (isSunset ? 0.22 : 0.18);
   }
   if (dynamicObjects.birdsIM && dynamicObjects.birdsIM.material) {
     dynamicObjects.birdsIM.material.color.set(isTwilight ? '#1f2b4a' : (isSunset ? '#4d2c3e' : '#3b5870'));
@@ -4501,10 +4514,21 @@ function animate(now) {
     for (const f of dynamicObjects.foliage) {
       f.mesh.rotation.z = Math.sin(t * 2.0 + f.phase) * f.amp + Math.sin(t * 4.3 + f.phase * 1.7) * (f.amp * 0.35);
     }
-    for (const mr of dynamicObjects.mistRibbons) {
-      mr.mesh.position.x += dt * mr.speed;
-      mr.mesh.position.y = mr.baseY + Math.sin(t * 0.45 + mr.phase) * 0.25;
-      if (mr.mesh.position.x > activeLevel.width * SCALE + 10) mr.mesh.position.x = -10;
+    if (dynamicObjects.mistRibbonsIM && dynamicObjects.mistRibbons.length > 0) {
+      const mIM = dynamicObjects.mistRibbonsIM;
+      const maxMX = activeLevel.width * SCALE + 10;
+      for (let i = 0; i < dynamicObjects.mistRibbons.length; i++) {
+        const mr = dynamicObjects.mistRibbons[i];
+        mr.x += dt * mr.speed;
+        if (mr.x > maxMX) mr.x = -10;
+        mr.y = mr.baseY + Math.sin(t * 0.45 + mr.phase) * 0.25;
+        _tmpObj3D.position.set(mr.x, mr.y, mr.z);
+        _tmpObj3D.rotation.set(0, 0, 0);
+        _tmpObj3D.scale.set(1, 1, 1);
+        _tmpObj3D.updateMatrix();
+        mIM.setMatrixAt(i, _tmpObj3D.matrix);
+      }
+      mIM.instanceMatrix.needsUpdate = true;
     }
     if (dynamicObjects.windLeavesIM && dynamicObjects.windLeaves.length > 0) {
       const lIM = dynamicObjects.windLeavesIM;
