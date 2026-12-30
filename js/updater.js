@@ -1,12 +1,23 @@
 // Animalia 3D — Cloudflare Workers Native In-App Updater (Android + Web)
 (function initAnimaliaUpdater() {
-  const APP_VERSION = '1.0.25';
-  const APP_VERSION_CODE = 25;
+  const APP_VERSION = '1.0.26';
+  const APP_VERSION_CODE = 26;
   const UPDATER_URL = 'https://animalia-3d-updater.kaelbuilds-apps.workers.dev/version';
 
   let latestManifest = null;
   let checking = false;
   let downloading = false;
+
+  function isNativeAndroid() {
+    try {
+      return !!(window.Capacitor && (
+        (typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
+        (window.Capacitor.Plugins && window.Capacitor.Plugins.AppUpdater)
+      ));
+    } catch (_) {
+      return false;
+    }
+  }
 
   function setStatus(text, isUpdate) {
     const el = document.getElementById('menu-update-status');
@@ -40,21 +51,28 @@
         if (typeof nativeUpdater.addListener === 'function') {
           listener = await nativeUpdater.addListener('downloadProgress', (ev) => {
             const p = ev && typeof ev.progress === 'number' ? ev.progress : 0;
-            setProgress(p, p >= 100 ? 'Opening Android installer...' : `Downloading APK... ${p}%`);
+            setProgress(p, p >= 100 ? 'Opening Android installer...' : `Downloading APK in app... ${p}%`);
           });
         }
-        await nativeUpdater.downloadAndInstall({ url: apkUrl, version: manifest.version || 'latest' });
-        setProgress(100, 'Installer opened! Tap Install to finish.');
+        const res = await nativeUpdater.downloadAndInstall({ url: apkUrl, version: manifest.version || 'latest' });
+        if (res && res.needsPermission) {
+          setProgress(0, 'Allow "Install unknown apps" for Animalia 3D, then tap Update Now again.');
+        } else {
+          setProgress(100, 'Installer opened! Tap Update to finish.');
+        }
       } catch (err) {
-        setProgress(0, 'In-app download failed — opening browser fallback...');
-        window.open(apkUrl, '_blank', 'noopener');
+        const msg = (err && err.message) ? err.message : 'Network error';
+        setProgress(0, `In-app update failed (${msg}). Tap Update Now to retry.`);
       } finally {
         if (listener && typeof listener.remove === 'function') listener.remove();
         downloading = false;
         if (dlBtn) { dlBtn.disabled = false; dlBtn.textContent = 'Update Now'; }
       }
-    } else {
+    } else if (!isNativeAndroid()) {
+      // Web browser fallback only (never opens browser when running inside the Android APK!)
       window.open(apkUrl, '_blank', 'noopener');
+    } else {
+      setProgress(0, 'Native updater unavailable in this build. Please install v1.0.26 APK once.');
     }
   }
 
