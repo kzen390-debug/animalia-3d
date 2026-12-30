@@ -18,10 +18,19 @@ function mountPlayerHero() {
 
   // Soft grounded contact shadow (AO disc) directly under the hero
   const shMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.55, 1.15),
-    new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.72, depthWrite: false })
+    new THREE.PlaneGeometry(1.42, 1.02),
+    new THREE.MeshBasicMaterial({
+      map: PROC_TEX.shadowDisc,
+      transparent: true,
+      opacity: 0.70,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2
+    })
   );
   shMesh.rotation.x = -Math.PI / 2;
+  shMesh.renderOrder = 1;
   shMesh.position.set(toWX(player.x), toWY(player.y, activeLevel.height) + 0.025, 0);
   worldGroup.add(shMesh);
   dynamicObjects.contactShadow = shMesh;
