@@ -11,6 +11,15 @@
 <link rel="stylesheet" href="./css/styles.css">
 </head>
 <body>
+<!-- Landscape-Only Orientation Prompt (Portrait Mobile) -->
+<div id="rotate-overlay" class="rotate-overlay" aria-live="polite">
+  <div class="rotate-card">
+    <div class="rotate-icon"><svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/><path d="M21 12a9 9 0 0 0-9-9"/></svg></div>
+    <h2>Rotate to Landscape</h2>
+    <p>Animalia 3D plays best in horizontal fullscreen mode.</p>
+    <button id="btn-rotate-fullscreen" class="btn-primary" type="button">Enter Landscape Fullscreen</button>
+  </div>
+</div>
 
 <div id="stage-wrap">
   <canvas id="game-canvas"></canvas>
@@ -66,16 +75,16 @@
 
 <!-- Play Mode: Bottom Controls + Shaman Spells + Emotes -->
 <div id="bottom-dock" class="bottom-dock">
-  <div class="control-cluster">
-    <button id="pad-left" class="pad-btn" type="button" aria-label="Walk Left" style="width:auto;padding:0 11px;gap:4px;display:inline-flex;"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg><span style="font-size:11px;">A</span></button>
-    <button id="pad-right" class="pad-btn" type="button" aria-label="Walk Right" style="width:auto;padding:0 11px;gap:4px;display:inline-flex;"><span style="font-size:11px;">D</span><svg class="ui-ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
-    <button id="pad-roll" class="pad-btn" type="button" title="Roll Dash (Shift)" aria-label="Roll Dash" style="width:auto;padding:0 11px;gap:5px;display:inline-flex;"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg><span style="font-size:11px;">Roll</span></button>
+  <div id="dpad-cluster" class="control-cluster dpad-cluster">
+    <button id="pad-left" class="pad-btn pad-dir" type="button" aria-label="Walk Left"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+    <button id="pad-right" class="pad-btn pad-dir" type="button" aria-label="Walk Right"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
+    <button id="pad-roll" class="pad-btn pad-roll" type="button" title="Roll Dash (Shift)" aria-label="Roll Dash"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg><span>Roll</span></button>
   </div>
 
   <div id="context-bar" class="control-cluster emote-bar"></div>
 
-  <div class="control-cluster">
-    <button id="pad-jump" class="pad-btn jump-btn" type="button" aria-label="Jump" style="width:auto;padding:0 14px;gap:5px;display:inline-flex;"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg><span style="font-size:12px;">W</span></button>
+  <div class="control-cluster jump-cluster">
+    <button id="pad-jump" class="pad-btn jump-btn" type="button" aria-label="Jump"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg><span>Jump</span></button>
   </div>
 </div>
 
@@ -200,7 +209,7 @@
 
     <div class="menu-section menu-update-row">
       <div class="menu-update-info">
-        <span id="menu-version-badge" class="menu-badge">v1.0.24</span>
+        <span id="menu-version-badge" class="menu-badge">v1.0.25</span>
         <span id="menu-update-status" class="menu-update-status">Cloudflare Updater Ready</span>
       </div>
       <button id="btn-menu-check-update" class="menu-update-btn" type="button">Check Updates</button>
@@ -223,7 +232,11 @@
       </div>
       <span id="update-version-text" class="menu-badge">v1.0.24 → v1.0.25</span>
     </div>
-    <p id="update-notes-text" style="font-size:13px;line-height:1.45;color:#374151;margin:0 0 14px;">A new version of Animalia 3D is ready to download and install.</p>
+    <p id="update-notes-text" style="font-size:13px;line-height:1.45;color:#374151;margin:0 0 12px;">A new version of Animalia 3D is ready to download and install.</p>
+    <div id="update-progress-wrap" class="update-progress-wrap hidden">
+      <div class="update-progress-track"><div id="update-progress-bar" class="update-progress-bar"></div></div>
+      <div id="update-progress-label" class="update-progress-label">Downloading update... 0%</div>
+    </div>
     <div class="menu-footer-row">
       <button id="btn-update-later" class="icon-btn menu-action-btn" type="button">Later</button>
       <button id="btn-update-download" class="btn-primary menu-action-btn" type="button">Update Now</button>
