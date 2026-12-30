@@ -702,7 +702,7 @@ function buildMeadowBackdrop(level) {
     hillGeo.computeVertexNormals();
     const hillGrassTex = PROC_TEX.grass.map.clone();
     hillGrassTex.needsUpdate = true;
-    hillGrassTex.repeat.set(Math.max(8, Math.round(hillW / 4)), 4);
+    hillGrassTex.repeat.set(Math.max(4, Math.round(hillW / 10)), 2);
     const hillMat = new THREE.MeshLambertMaterial({
       map: hillGrassTex,
       vertexColors: true
@@ -779,14 +779,28 @@ function buildMeadowBackdrop(level) {
     bucket.push(new THREE.Matrix4().compose(_mid, _quat, _scl));
   }
 
-  const treeCount = isMobileViewport() ? 9 : 11;
-  for (let i = 0; i < treeCount; i++) {
-    const tx = i * (worldW / (treeCount - 1.2)) - 2.0;
-    const tz = -5.4 - (i % 3) * 2.4;
+  // Real-life organic forest groves & open meadow clearings (clustered, varied heights, natural species mix!)
+  const treeSpecs = [];
+  const groveCount = isMobileViewport() ? 4 : 5;
+  for (let g = 0; g < groveCount; g++) {
+    const groveCenter = ((g + 0.35 + hash2(g, 11, 91) * 0.45) / groveCount) * (worldW + 6) - 3.5;
+    const treesInGrove = isMobileViewport() ? (g % 2 === 0 ? 2 : 3) : (2 + Math.floor(hash2(g, 19, 97) * 2));
+    for (let k = 0; k < treesInGrove; k++) {
+      const idx = treeSpecs.length;
+      const spreadX = (hash2(g * 7 + k, 3, 101) - 0.5) * 5.2 + (k - (treesInGrove - 1) * 0.5) * 2.1;
+      const tx = groveCenter + spreadX;
+      const tz = -4.9 - hash2(g * 11 + k, 5, 103) * 6.4;
+      const hScale = 0.72 + hash2(g * 13 + k, 7, 107) * 0.68; // mix of young saplings & tall mature trees
+      const isPine = hash2(g * 17 + k, 9, 109) > 0.58;
+      const lean = (hash2(idx, 13, 113) - 0.5) * 0.22;
+      treeSpecs.push({ tx, tz, hScale, isPine, lean });
+    }
+  }
+
+  for (let i = 0; i < treeSpecs.length; i++) {
+    const { tx, tz, hScale, isPine, lean } = treeSpecs[i];
     const ty = sampleHillY(tx, tz);
-    const hScale = 0.96 + (i % 3) * 0.24;
-    const isPine = i % 3 === 1;
-    const lean = (i % 2 === 0 ? 1 : -1) * (0.06 + hash2(i, 2, 83) * 0.07);
+
 
     // Grounded grassy earth mound + dark contact shadow + root grass tufts around EVERY tree base!
     _mid.set(tx, ty - 0.14 * hScale, tz);
@@ -930,11 +944,21 @@ function buildMeadowBackdrop(level) {
     }
   }
 
-  function addInstanced(geo, mat, mats) {
+  function addInstanced(geo, mat, mats, jitterHue = 0) {
     if (!mats.length) return null;
     const im = new THREE.InstancedMesh(geo, mat, mats.length);
-    for (let k = 0; k < mats.length; k++) im.setMatrixAt(k, mats[k]);
+    const _ic = new THREE.Color();
+    for (let k = 0; k < mats.length; k++) {
+      im.setMatrixAt(k, mats[k]);
+      if (jitterHue > 0) {
+        const j = (hash2(k, 31, 137) - 0.5) * jitterHue;
+        const j2 = (hash2(k, 43, 149) - 0.5) * jitterHue * 0.6;
+        _ic.setRGB(1.0 + j * 0.7, 1.0 + j + j2 * 0.4, 1.0 - j * 0.4);
+        im.setColorAt(k, _ic);
+      }
+    }
     im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
     worldGroup.add(im);
     return im;
   }
@@ -945,15 +969,15 @@ function buildMeadowBackdrop(level) {
   const discGeo = new THREE.PlaneGeometry(1.0, 1.0);
   const tuftGeo = new THREE.PlaneGeometry(0.85, 0.65);
 
-  addInstanced(branchUnitGeo, barkMat, branchMatrices);
+  addInstanced(branchUnitGeo, barkMat, branchMatrices, 0.16);
   addInstanced(moundUnitGeo, moundMat, moundMatrices);
   addInstanced(discGeo, treeShadowMat, shadowMatrices);
-  addInstanced(tuftGeo, rootTuftMat, tuftMatrices);
-  addInstanced(cardGeo, oakLeafSun, leafBuckets.oakSun);
-  addInstanced(cardGeo, oakLeafMid, leafBuckets.oakMid);
-  addInstanced(cardGeo, oakLeafShade, leafBuckets.oakShade);
-  addInstanced(cardGeo, pineLeafSun, leafBuckets.pineSun);
-  addInstanced(cardGeo, pineLeafShade, leafBuckets.pineShade);
+  addInstanced(tuftGeo, rootTuftMat, tuftMatrices, 0.20);
+  addInstanced(cardGeo, oakLeafSun, leafBuckets.oakSun, 0.18);
+  addInstanced(cardGeo, oakLeafMid, leafBuckets.oakMid, 0.18);
+  addInstanced(cardGeo, oakLeafShade, leafBuckets.oakShade, 0.16);
+  addInstanced(cardGeo, pineLeafSun, leafBuckets.pineSun, 0.18);
+  addInstanced(cardGeo, pineLeafShade, leafBuckets.pineShade, 0.16);
 
   // Gently tumbling wind-blown natural meadow leaves (lightweight Lambert)
   const leafGeo = new THREE.CircleGeometry(0.09, 5);
@@ -1121,32 +1145,77 @@ function createPlatformMesh(p, levelH) {
   const group = new THREE.Group();
 
   if (p.kind === 'grass') {
-    const repX = Math.max(1, Math.round(w / 2.4));
-    const repY = Math.max(1, Math.round(h / 1.8));
-    const dMap = PROC_TEX.dirt.map.clone(), dNorm = PROC_TEX.dirt.normalMap.clone(), dRough = PROC_TEX.dirt.roughnessMap.clone();
-    dMap.repeat.set(repX, repY); dNorm.repeat.set(repX, repY); dRough.repeat.set(repX, repY);
-    dMap.needsUpdate = dNorm.needsUpdate = dRough.needsUpdate = true;
-    const dirtMat = new THREE.MeshStandardMaterial({
-      color: '#b89272', map: dMap, normalMap: dNorm,
-      normalScale: new THREE.Vector2(0.62 * shaderState.noise, 0.62 * shaderState.noise),
-      roughnessMap: dRough, roughness: 0.94
-    });
-    dirtMat.userData.baseNormal = 0.62;
-
-    const gMap = PROC_TEX.grass.map.clone(), gNorm = PROC_TEX.grass.normalMap.clone(), gRough = PROC_TEX.grass.roughnessMap.clone();
-    gMap.repeat.set(repX, 1); gNorm.repeat.set(repX, 1); gRough.repeat.set(repX, 1);
-    gMap.needsUpdate = gNorm.needsUpdate = gRough.needsUpdate = true;
-    const turfMat = new THREE.MeshStandardMaterial({
-      color: '#88b06c', map: gMap, normalMap: gNorm,
-      normalScale: new THREE.Vector2(0.55 * shaderState.noise, 0.55 * shaderState.noise),
-      roughnessMap: gRough, roughness: 0.88
-    });
-    turfMat.userData.baseNormal = 0.55;
-
+    // Extend main ground platforms deeply beneath the viewport so ground NEVER looks like a floating block!
+    const isDeepGround = (p.y + p.h >= levelH - 48) || (p.h >= 120);
+    const extraDeep = isDeepGround ? 14.0 : 0.0;
     const turfH = Math.min(0.42, Math.max(0.24, h * 0.22));
     const dirtH = Math.max(0.2, h - turfH);
-    const dirt = new THREE.Mesh(new THREE.BoxGeometry(w, dirtH, depth), dirtMat);
-    dirt.position.y = -turfH * 0.5;
+    const visualDirtH = dirtH + extraDeep;
+
+    // Larger organic texture scale + per-platform random UV offset so dirt never looks like a tiled pattern!
+    const uvOffX = hash2(p.x, p.y, 13);
+    const uvOffY = hash2(p.y, p.x, 17);
+    const dMap = PROC_TEX.dirt.map.clone(), dNorm = PROC_TEX.dirt.normalMap.clone(), dRough = PROC_TEX.dirt.roughnessMap.clone();
+    for (const t of [dMap, dNorm, dRough]) {
+      t.repeat.set(Math.max(1, w / 4.8), Math.max(1, visualDirtH / 4.8));
+      t.offset.set(uvOffX, uvOffY);
+      t.needsUpdate = true;
+    }
+    const dirtMat = new THREE.MeshStandardMaterial({
+      map: dMap, normalMap: dNorm,
+      normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise),
+      roughnessMap: dRough, roughness: 0.95,
+      vertexColors: true
+    });
+    dirtMat.userData.baseNormal = 0.75;
+
+    const gMap = PROC_TEX.grass.map.clone(), gNorm = PROC_TEX.grass.normalMap.clone(), gRough = PROC_TEX.grass.roughnessMap.clone();
+    for (const t of [gMap, gNorm, gRough]) {
+      t.repeat.set(Math.max(1, w / 3.8), 1.2);
+      t.offset.set(uvOffX, uvOffY);
+      t.needsUpdate = true;
+    }
+    const turfMat = new THREE.MeshStandardMaterial({
+      map: gMap, normalMap: gNorm,
+      normalScale: new THREE.Vector2(0.50 * shaderState.noise, 0.50 * shaderState.noise),
+      roughnessMap: gRough, roughness: 0.88
+    });
+    turfMat.userData.baseNormal = 0.50;
+
+    // Subdivided earthen bank with world-space organic vertex colors (breaks up tiling & adds natural subsoil depth!)
+    const segX = Math.max(2, Math.min(20, Math.round(w / 1.5)));
+    const segY = isDeepGround ? 10 : Math.max(2, Math.min(6, Math.round(visualDirtH / 1.2)));
+    const dirtGeo = new THREE.BoxGeometry(w, visualDirtH, depth, segX, segY, 1);
+    const dPos = dirtGeo.attributes.position;
+    const dCols = new Float32Array(dPos.count * 3);
+    const worldCenterX = toWX(p.x + p.w / 2);
+    const colTopLoam = new THREE.Color('#d4bfa4');
+    const colMidEarth = new THREE.Color('#b69779');
+    const colDeepClay = new THREE.Color('#705947');
+    const colBedrock = new THREE.Color('#473b33');
+    const _dc = new THREE.Color();
+    for (let vi = 0; vi < dPos.count; vi++) {
+      const vx = dPos.getX(vi);
+      const vy = dPos.getY(vi);
+      const wx = worldCenterX + vx;
+      // depthFrac: 0 at top under grass, 1 at deep bottom
+      const depthFrac = Math.max(0, Math.min(1, (visualDirtH * 0.5 - vy) / Math.max(0.5, visualDirtH)));
+      const macroVar = fbm2D(wx * 0.14 + 3.1, vy * 0.16 + 1.7, 3, 3, 83);
+      const strataVar = fbm2D(wx * 0.08 + macroVar * 0.4, vy * 0.32, 3, 2, 89);
+      if (depthFrac < 0.18) {
+        _dc.copy(colTopLoam).lerp(colMidEarth, depthFrac / 0.18);
+      } else if (depthFrac < 0.58) {
+        _dc.copy(colMidEarth).lerp(colDeepClay, (depthFrac - 0.18) / 0.40);
+      } else {
+        _dc.copy(colDeepClay).lerp(colBedrock, (depthFrac - 0.58) / 0.42);
+      }
+      const blotch = 0.84 + macroVar * 0.24 + (strataVar - 0.5) * 0.16;
+      _dc.multiplyScalar(blotch);
+      dCols[vi * 3] = _dc.r; dCols[vi * 3 + 1] = _dc.g; dCols[vi * 3 + 2] = _dc.b;
+    }
+    dirtGeo.setAttribute('color', new THREE.BufferAttribute(dCols, 3));
+    const dirt = new THREE.Mesh(dirtGeo, dirtMat);
+    dirt.position.y = -turfH * 0.5 - extraDeep * 0.5;
     dirt.receiveShadow = true;
     const turf = new THREE.Mesh(new THREE.BoxGeometry(w + 0.10, turfH, depth + 0.12), turfMat);
     turf.position.y = h * 0.5 - turfH * 0.5;
@@ -1166,36 +1235,57 @@ function createPlatformMesh(p, levelH) {
     frontFringe.receiveShadow = true;
     group.add(dirt, turf, frontFringe);
 
-    // Instanced botanical grass & wildflower tuft cards (1 draw call per platform instead of 52!)
-    const tuftCount = Math.min(isMobileViewport() ? 12 : 22, Math.max(3, Math.floor(w / 1.05)));
-    const grassCardMat = new THREE.MeshLambertMaterial({
-      map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
-    });
-    const stoneMat = new THREE.MeshLambertMaterial({ color: '#86827a' });
-    const tuftGeo = new THREE.PlaneGeometry(0.76, 0.54);
-    const tuftIM = new THREE.InstancedMesh(tuftGeo, grassCardMat, tuftCount * 2);
-    const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler();
-    for (let f = 0; f < tuftCount; f++) {
-      const fx = -w * 0.46 + (f + 0.5) * (w * 0.92 / tuftCount);
-      const fz = (f % 2 === 0 ? -1.18 : 1.18) + (hash2(f, 3, 19) - 0.5) * 0.28;
-      const sc = 0.82 + hash2(f, 2, 19) * 0.42;
-      const ry = (hash2(f, 1, 19) - 0.5) * 0.6;
-      _tp.set(fx, h * 0.5 + 0.22, fz);
-      _ts.set(sc, sc, sc);
-      _te.set(0, ry, 0); _tq.setFromEuler(_te);
-      _tm.compose(_tp, _tq, _ts); tuftIM.setMatrixAt(f * 2, _tm);
-      _te.set(0, ry + Math.PI * 0.46, 0); _tq.setFromEuler(_te);
-      _tm.compose(_tp, _tq, _ts); tuftIM.setMatrixAt(f * 2 + 1, _tm);
-
-      if (f % 6 === 2) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 1), stoneMat);
-        rock.position.set(fx + 0.14, h * 0.5 + 0.05, fz - 0.08);
-        rock.scale.set(1.35, 0.58, 1.0);
-        rock.receiveShadow = true;
+    // Real-life organic clustered meadow grass & wildflowers (natural clumps + open clearings + tint variation!)
+    const clumpCount = Math.max(2, Math.min(isMobileViewport() ? 7 : 12, Math.floor(w / 2.2)));
+    const tuftSpecs = [];
+    const platSeed = Math.round(p.x * 0.1 + p.y * 0.3);
+    for (let cl = 0; cl < clumpCount; cl++) {
+      // Irregular clump anchor along the platform (leaves natural open grass clearings between clumps)
+      const baseFrac = (cl + 0.18 + hash2(cl, platSeed, 19) * 0.64) / clumpCount;
+      const cx = -w * 0.46 + baseFrac * w * 0.92;
+      const sideBias = hash2(cl, platSeed + 5, 23) > 0.46 ? -1 : 1;
+      const cz = sideBias * (0.78 + hash2(cl, platSeed + 7, 29) * 0.56);
+      const bladesInClump = 2 + Math.floor(hash2(cl, platSeed + 11, 31) * 3); // 2 to 4 tufts per clump
+      for (let b = 0; b < bladesInClump; b++) {
+        const fx = Math.max(-w * 0.47, Math.min(w * 0.47, cx + (hash2(cl * 7 + b, platSeed, 37) - 0.5) * 1.15));
+        const fz = Math.max(-1.32, Math.min(1.32, cz + (hash2(cl * 7 + b, platSeed, 41) - 0.5) * 0.46));
+        const sc = 0.56 + hash2(cl * 7 + b, platSeed, 43) * 0.82; // natural short-to-tall mix!
+        const ry = hash2(cl * 7 + b, platSeed, 47) * Math.PI;
+        const tiltX = (hash2(cl * 7 + b, platSeed, 53) - 0.5) * 0.18;
+        const tiltZ = (hash2(cl * 7 + b, platSeed, 59) - 0.5) * 0.22;
+        tuftSpecs.push({ fx, fz, sc, ry, tiltX, tiltZ });
+      }
+      // Occasional natural mossy pebble beside a clump
+      if (hash2(cl, platSeed + 17, 61) > 0.62) {
+        const stoneMat = new THREE.MeshLambertMaterial({ color: '#86827a' });
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13 + hash2(cl, 2, 67) * 0.08, 1), stoneMat);
+        rock.position.set(cx + (hash2(cl, 3, 71) - 0.5) * 0.4, h * 0.5 + 0.04, cz - sideBias * 0.12);
+        rock.scale.set(1.2 + hash2(cl, 4, 73) * 0.5, 0.48 + hash2(cl, 5, 79) * 0.25, 0.9 + hash2(cl, 6, 83) * 0.4);
+        rock.rotation.y = hash2(cl, 7, 89) * Math.PI;
         group.add(rock);
       }
     }
+    const grassCardMat = new THREE.MeshLambertMaterial({
+      map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
+    });
+    const tuftGeo = new THREE.PlaneGeometry(0.76, 0.54);
+    const tuftIM = new THREE.InstancedMesh(tuftGeo, grassCardMat, tuftSpecs.length * 2);
+    const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler(), _tc = new THREE.Color();
+    for (let f = 0; f < tuftSpecs.length; f++) {
+      const ts = tuftSpecs[f];
+      _tp.set(ts.fx, h * 0.5 + 0.20 * ts.sc, ts.fz);
+      _ts.set(ts.sc, ts.sc * (0.88 + hash2(f, platSeed, 97) * 0.26), ts.sc);
+      const tShift = (hash2(f, platSeed, 101) - 0.5) * 0.24;
+      _tc.setRGB(1.0 + tShift * 0.8, 1.0 + tShift * 0.7, 1.0 - tShift * 0.5);
+      _te.set(ts.tiltX, ts.ry, ts.tiltZ); _tq.setFromEuler(_te);
+      _tm.compose(_tp, _tq, _ts);
+      tuftIM.setMatrixAt(f * 2, _tm); tuftIM.setColorAt(f * 2, _tc);
+      _te.set(-ts.tiltX * 0.6, ts.ry + Math.PI * 0.46, -ts.tiltZ * 0.6); _tq.setFromEuler(_te);
+      _tm.compose(_tp, _tq, _ts);
+      tuftIM.setMatrixAt(f * 2 + 1, _tm); tuftIM.setColorAt(f * 2 + 1, _tc);
+    }
     tuftIM.instanceMatrix.needsUpdate = true;
+    if (tuftIM.instanceColor) tuftIM.instanceColor.needsUpdate = true;
     group.add(tuftIM);
   } else {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth), getSurfaceMaterial(p.kind, w, h));
