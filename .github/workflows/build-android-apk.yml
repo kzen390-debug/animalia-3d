@@ -50,19 +50,39 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Generate Android Launcher Icons
-        run: npx capacitor-assets generate --android || true
+      - name: Generate Android Launcher Icons (Hamster Icon)
+        run: |
+          npx capacitor-assets generate --android || true
+          python3 - << 'PYEOF'
+          import os
+          from PIL import Image
+          if os.path.exists('resources/icon.png'):
+              img = Image.open('resources/icon.png').convert('RGBA')
+              sizes = {
+                  'mipmap-mdpi': 48,
+                  'mipmap-hdpi': 72,
+                  'mipmap-xhdpi': 96,
+                  'mipmap-xxhdpi': 144,
+                  'mipmap-xxxhdpi': 192
+              }
+              res_root = 'android/app/src/main/res'
+              for folder, sz in sizes.items():
+                  d = os.path.join(res_root, folder)
+                  os.makedirs(d, exist_ok=True)
+                  resized = img.resize((sz, sz), Image.LANCZOS)
+                  for fname in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
+                      resized.save(os.path.join(d, fname), 'PNG')
+              print('Applied Hamster launcher icons to all mipmap densities!')
+          PYEOF
 
       - name: Configure Landscape Lock, Fullscreen & Native In-App APK Updater Plugin
         run: |
-          # 1. Lock MainActivity to sensorLandscape & add REQUEST_INSTALL_PACKAGES permission
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' "$MANIFEST"
           if ! grep -q "REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
             sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" \/>/' "$MANIFEST"
           fi
 
-          # 2. Ensure FileProvider includes cache-path for downloaded APK updates
           FP="android/app/src/main/res/xml/file_paths.xml"
           mkdir -p android/app/src/main/res/xml
           cat > "$FP" << 'XMLEOF'
@@ -74,7 +94,6 @@ jobs:
           </paths>
           XMLEOF
 
-          # 3. Write native AppUpdaterPlugin.java (downloads APK inside app + opens Android Package Installer)
           PKG_DIR="android/app/src/main/java/com/animalia3d/game"
           mkdir -p "$PKG_DIR"
           cat > "$PKG_DIR/AppUpdaterPlugin.java" << 'JAVAEOF'
@@ -83,6 +102,7 @@ jobs:
           import android.content.Intent;
           import android.net.Uri;
           import android.os.Build;
+          import android.provider.Settings;
           import androidx.core.content.FileProvider;
           import com.getcapacitor.JSObject;
           import com.getcapacitor.Plugin;
@@ -104,23 +124,41 @@ jobs:
                       call.reject("Missing APK url");
                       return;
                   }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getContext().getPackageManager().canRequestPackageInstalls()) {
+                      Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()));
+                      permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getActivity().runOnUiThread(() -> getContext().startActivity(permIntent));
+                      JSObject res = new JSObject();
+                      res.put("needsPermission", true);
+                      call.resolve(res);
+                      return;
+                  }
                   new Thread(() -> {
+                      HttpURLConnection conn = null;
                       try {
-                          URL url = new URL(urlStr);
-                          HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                          conn.setInstanceFollowRedirects(true);
-                          conn.setRequestProperty("User-Agent", "Animalia3D-Android-Updater/1.0");
-                          conn.connect();
-                          int status = conn.getResponseCode();
-                          if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == 307 || status == 308) {
-                              String nextUrl = conn.getHeaderField("Location");
-                              conn.disconnect();
-                              conn = (HttpURLConnection) new URL(nextUrl).openConnection();
-                              conn.setInstanceFollowRedirects(true);
+                          String currentUrl = urlStr;
+                          for (int hop = 0; hop < 6; hop++) {
+                              conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                              conn.setInstanceFollowRedirects(false);
+                              conn.setConnectTimeout(15000);
+                              conn.setReadTimeout(30000);
+                              conn.setRequestProperty("User-Agent", "Animalia3D-Android-Updater/1.0");
                               conn.connect();
+                              int code = conn.getResponseCode();
+                              if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                  String loc = conn.getHeaderField("Location");
+                                  conn.disconnect();
+                                  if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                                  currentUrl = new URL(new URL(currentUrl), loc).toString();
+                              } else if (code >= 200 && code < 300) {
+                                  break;
+                              } else {
+                                  throw new Exception("HTTP " + code);
+                              }
                           }
                           int total = conn.getContentLength();
                           File outFile = new File(getContext().getCacheDir(), "Animalia3D-update.apk");
+                          if (outFile.exists()) outFile.delete();
                           try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(outFile)) {
                               byte[] buf = new byte[16384];
                               int read;
@@ -130,7 +168,7 @@ jobs:
                                   out.write(buf, 0, read);
                                   downloaded += read;
                                   int pct = total > 0 ? (int) ((downloaded * 100L) / total) : 50;
-                                  if (pct != lastPct && (pct % 4 == 0 || pct >= 100)) {
+                                  if (pct != lastPct && (pct % 3 == 0 || pct >= 100)) {
                                       lastPct = pct;
                                       JSObject prog = new JSObject();
                                       prog.put("progress", Math.min(100, pct));
@@ -151,16 +189,19 @@ jobs:
                           intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
                           intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                           getActivity().runOnUiThread(() -> getContext().startActivity(intent));
-                          call.resolve();
+                          JSObject ok = new JSObject();
+                          ok.put("started", true);
+                          call.resolve(ok);
                       } catch (Exception e) {
                           call.reject("Update failed: " + e.getMessage());
+                      } finally {
+                          if (conn != null) conn.disconnect();
                       }
                   }).start();
               }
           }
           JAVAEOF
 
-          # 4. Write MainActivity.java with Immersive Edge-to-Edge Fullscreen + AppUpdaterPlugin registration
           cat > "$PKG_DIR/MainActivity.java" << 'MAINEOF'
           package com.animalia3d.game;
 
@@ -218,36 +259,27 @@ jobs:
           sed -i "s/versionCode [0-9]\+/versionCode ${CODE}/" android/app/build.gradle
           sed -i "s/versionName \"[^\"]*\"/versionName \"${VER}\"/" android/app/build.gradle
 
-      - name: Configure Release Keystore & Sign Release APK
+      - name: Configure Permanent Release Keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.jks
-            STORE_PW="$KEYSTORE_PASSWORD"
-            ALIAS="$KEY_ALIAS"
-            KEY_PW="$KEY_PASSWORD"
-          else
-            keytool -genkeypair -v -keystore android/app/release.jks \
-              -alias animalia3d -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass animalia3d2026 -keypass animalia3d2026 \
-              -dname "CN=Animalia 3D, OU=Studio, O=Animalia3D, L=Cebu, S=Cebu, C=PH"
-            STORE_PW="animalia3d2026"
-            ALIAS="animalia3d"
-            KEY_PW="animalia3d2026"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: Permanent ANDROID_KEYSTORE_BASE64 secret is required so updates never conflict!"
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.jks
           cat >> android/app/build.gradle <<EOF
 
           android {
               signingConfigs {
                   release {
                       storeFile file('release.jks')
-                      storePassword '${STORE_PW}'
-                      keyAlias '${ALIAS}'
-                      keyPassword '${KEY_PW}'
+                      storePassword '${KEYSTORE_PASSWORD}'
+                      keyAlias '${KEY_ALIAS}'
+                      keyPassword '${KEY_PASSWORD}'
                   }
               }
               buildTypes {
@@ -286,7 +318,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" Animalia3D-release.apk \
               --title "Animalia 3D ${TAG}" \
-              --notes "Landscape-only fullscreen Android APK with native Cloudflare in-app APK downloader & installer, larger ergonomic Left/Right controls, fixed Shaman spell pills + Delete platform tool, momentum-preserving vine swings, planting dig animation, larger walkable burrow, and richer 5-emote 3D animations." \
+              --notes "Permanent release signing key (zero package conflicts on future updates!), pure in-app Cloudflare APK downloader & native Android installer (no browser needed), custom Hamster launcher icon, landscape-only fullscreen, large ergonomic controls, fixed Shaman buttons + Delete tool, momentum-preserving vine swings, planting dig animation, and 2.85x burrow." \
               --latest
           else
             gh release upload "$TAG" Animalia3D-release.apk --clobber
