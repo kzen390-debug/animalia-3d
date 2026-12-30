@@ -664,6 +664,9 @@ const player = {
   hasAcorn: false,
   onVine: null,
   vineAngle: 0,
+  vineLaunchTimer: 0,
+  vineGraceTimer: 0,
+  plantTimer: 0,
   vineVel: 0,
   walkLeftSec: 0,
   walkRightSec: 0,
@@ -2001,7 +2004,7 @@ function loadLevel(levelId) {
     wallDir: 0, rolling: 0, rollAngle: 0, prevRollAngle: 0, rollDir: 1,
     bodyPitch: 0, bodyRoll: 0, headPitch: 0, headYaw: 0,
     camAnchorY: spY, camVelX: 0, camVelY: 0, camVelZ: 0, camLookX: 0,
-    hasAcorn: false, onVine: null,
+    hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
     usedVine: false, wallJumped: false, plantedCount: 0, levelComplete: false
@@ -2155,7 +2158,7 @@ function loadLevel(levelId) {
   // Mount Sculta Hamster Burrow + cozy lantern point light
   dynamicObjects.burrowLight = null;
   if (activeLevel.hole) {
-    const burrow = cloneScultaModel('burrow', 1.95);
+    const burrow = cloneScultaModel('burrow', 2.85);
     burrow.traverse((c) => {
       if (c.isMesh && c.material) {
         const nm = (c.name || '').toLowerCase();
@@ -2166,7 +2169,7 @@ function loadLevel(levelId) {
         }
       }
     });
-    burrow.position.set(toWX(activeLevel.hole.x), toWY(activeLevel.hole.y, activeLevel.height) - 0.04, -0.55);
+    burrow.position.set(toWX(activeLevel.hole.x), toWY(activeLevel.hole.y, activeLevel.height) - 0.05, -0.78);
     worldGroup.add(burrow);
     dynamicObjects.burrowMesh = burrow;
     const bLight = new THREE.PointLight('#fb923c', 1.85, 11.5, 1.6);
@@ -2257,28 +2260,32 @@ const ICONS = {
   cheer: '<svg class="ui-ico" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
   love: '<svg class="ui-ico" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
   wow: '<svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg>',
-  sleep: '<svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+  sleep: '<svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+  delete: '<svg class="ui-ico" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>'
 };
 
 function renderContextBar() {
   const bar = document.getElementById('context-bar');
   bar.innerHTML = '';
+  bar.classList.toggle('shaman-active', !!shamanMode);
   if (shamanMode) {
     const spells = [
       { id: 'wood', label: 'Wood' },
       { id: 'ice', label: 'Ice' },
       { id: 'spring', label: 'Bounce' },
-      { id: 'crate', label: 'Crate' }
+      { id: 'crate', label: 'Crate' },
+      { id: 'delete', label: 'Delete' }
     ];
     for (const s of spells) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'emote-btn' + (selectedSpell === s.id ? ' active-spell' : '');
+      btn.className = 'spell-btn' + (s.id === 'delete' ? ' delete-spell' : '') + (selectedSpell === s.id ? ' active-spell' : '');
       btn.innerHTML = `${ICONS[s.id]}<span>${s.label}</span>`;
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         selectedSpell = s.id;
         renderContextBar();
-        showToast(`Shaman Spell: ${s.label} — click in meadow to place!`);
+        showToast(s.id === 'delete' ? 'Delete Mode — tap any placed platform to remove it!' : `Shaman Spell: ${s.label} — tap in meadow to place!`);
       });
       bar.appendChild(btn);
     }
@@ -2332,7 +2339,7 @@ function triggerEmote(emoteIdOrLabel, optLabel) {
 
   if (dynamicObjects.playerMesh && activeLevel) {
     player.emoteType = key;
-    player.emoteTimer = 1.25;
+    player.emoteTimer = 1.60;
     if (key === 'happy' || key === 'cheer') triggerSquash(1.22, 2.0);
     else if (key === 'love') triggerSquash(1.14, 1.2);
     else if (key === 'wow') triggerSquash(1.28, 2.2);
@@ -2445,24 +2452,38 @@ function stepPhysics(dt, time) {
     if (comboState.timer === 0) comboState.count = 0;
   }
 
-  // Vine swinging
+  if (player.vineGraceTimer > 0) player.vineGraceTimer = Math.max(0, player.vineGraceTimer - dt);
+  if (player.vineLaunchTimer > 0) player.vineLaunchTimer = Math.max(0, player.vineLaunchTimer - dt);
+  if (player.plantTimer > 0) player.plantTimer = Math.max(0, player.plantTimer - dt);
+
+  // Vine swinging with true pendulum pumping & conserved tangential launch momentum!
   if (player.onVine) {
     const v = player.onVine;
-    const accel = -Math.sin(player.vineAngle) * 14.5;
+    const accel = -Math.sin(player.vineAngle) * 16.5;
     let push = 0;
-    if (keys.left) push = -6.5;
-    if (keys.right) push = 6.5;
+    if (keys.left) { push = -11.5; player.facing = -1; }
+    if (keys.right) { push = 11.5; player.facing = 1; }
     player.vineVel += (accel + push) * dt;
-    player.vineVel *= 0.992;
+    player.vineVel = Math.max(-4.8, Math.min(4.8, player.vineVel * Math.pow(0.92, dt)));
     player.vineAngle += player.vineVel * dt;
+    if (player.vineAngle > 1.38) { player.vineAngle = 1.38; player.vineVel = Math.min(0, player.vineVel); }
+    if (player.vineAngle < -1.38) { player.vineAngle = -1.38; player.vineVel = Math.max(0, player.vineVel); }
     player.x = v.x + Math.sin(player.vineAngle) * v.length;
     player.y = v.y + Math.cos(player.vineAngle) * v.length;
     if (dynamicObjects.vineMesh) dynamicObjects.vineMesh.rotation.z = player.vineAngle;
     if (keys.up) {
-      player.vx = Math.cos(player.vineAngle) * player.vineVel * v.length * 0.95;
-      player.vy = -510 * jumpMul;
+      const tangVx = Math.cos(player.vineAngle) * player.vineVel * v.length * 1.55;
+      const tangVy = -Math.abs(Math.sin(player.vineAngle) * player.vineVel * v.length) * 0.55;
+      player.vx = Math.max(-780, Math.min(780, tangVx));
+      player.vy = Math.min(-360, -490 * jumpMul + tangVy);
+      if (Math.abs(player.vx) > 40) player.facing = Math.sign(player.vx);
       player.onVine = null;
+      player.vineLaunchTimer = 0.65;
+      player.vineGraceTimer = 0.38;
+      player.jumpCutAllowed = false;
       keys.up = false;
+      triggerSquash(1.26, 2.0);
+      spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
       SFX.jump();
     }
     return;
@@ -2501,7 +2522,8 @@ function stepPhysics(dt, time) {
       player.vx -= 42;
       triggerSquash(0.92, -0.6);
     }
-    player.vx = Math.max(-maxSpeed, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
+    const effMaxL = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
+    player.vx = Math.max(-effMaxL, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
     player.facing = -1;
     if (player.grounded) player.walkLeftSec += dt;
   } else if (keys.right) {
@@ -2510,11 +2532,14 @@ function stepPhysics(dt, time) {
       player.vx += 42;
       triggerSquash(0.92, -0.6);
     }
-    player.vx = Math.min(maxSpeed, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
+    const effMaxR = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
+    player.vx = Math.min(effMaxR, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
     player.facing = 1;
     if (player.grounded) player.walkRightSec += dt;
   } else {
-    const drag = isIce ? Math.pow(0.28, dt) : (player.grounded ? Math.pow(0.00035, dt) : Math.pow(0.18, dt));
+    const drag = isIce
+      ? Math.pow(0.28, dt)
+      : (player.grounded ? Math.pow(0.00035, dt) : (player.vineLaunchTimer > 0 ? Math.pow(0.76, dt) : Math.pow(0.18, dt)));
     player.vx *= drag;
     if (Math.abs(player.vx) < 5) player.vx = 0;
   }
@@ -2658,11 +2683,13 @@ function stepPhysics(dt, time) {
     const tipX = v.x + Math.sin(Math.sin(time * 2) * 0.14) * v.length;
     const tipY = v.y + Math.cos(Math.sin(time * 2) * 0.14) * v.length;
     if (Math.hypot(player.x - tipX, (player.y - 24) - tipY) < 58) {
-      player.onVine = v;
-      player.vineAngle = Math.atan2(player.x - v.x, Math.max(20, player.y - v.y));
-      player.vineVel = (player.vx / v.length) * 0.7;
-      player.usedVine = true;
-      SFX.shaman();
+      if (player.vineGraceTimer <= 0) {
+        player.onVine = v;
+        player.vineAngle = Math.atan2(player.x - v.x, Math.max(20, player.y - v.y));
+        player.vineVel = Math.max(-3.8, Math.min(3.8, (player.vx / Math.max(80, v.length)) * 1.25));
+        player.usedVine = true;
+        SFX.shaman();
+      }
     }
   }
 
@@ -2688,13 +2715,19 @@ function stepPhysics(dt, time) {
     if (!fp.planted && player.grounded && Math.abs(player.x - fp.x) < 42) {
       fp.planted = true;
       player.plantedCount++;
+      player.plantTimer = 0.65;
+      player.vx *= 0.25;
+      triggerSquash(0.84, -1.2);
       const fx = toWX(fp.x), fy = toWY(fp.y, activeLevel.height);
-      spawnBurst(fx, fy + 0.25, 0xfde047, 10, 2.9, { additive: true, grav: 2.2, scale0: 0.95, scaleEnd: 0.05, life: 0.50 });
-      registerComboCollect(fx, fy + 0.9, 5, '+5');
-      const sprout = cloneScultaModel('acorn', 0.55);
+      spawnBurst(fx, fy + 0.18, 0x854d0e, 9, 2.4, { grav: 5.5, scale0: 0.82, scaleEnd: 0.1, life: 0.48 });
+      spawnBurst(fx, fy + 0.30, 0x86efac, 8, 2.8, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.52 });
+      registerComboCollect(fx, fy + 0.95, 5, 'Planted +5');
+      const sprout = cloneScultaModel('acorn', 0.58);
       sprout.position.set(fx, fy + 0.15, 0);
+      sprout.scale.setScalar(0.05);
       worldGroup.add(sprout);
       fp.sprout = sprout;
+      fp.growT = 0.01;
       updateQuestUI();
       if (player.plantedCount >= 5) triggerVictory();
     }
@@ -2806,6 +2839,35 @@ canvas.addEventListener('pointerdown', (e) => {
   if (raycaster.ray.intersectPlane(zPlane, hit)) {
     const px = hit.x / SCALE;
     const py = activeLevel.height - hit.y / SCALE;
+    if (selectedSpell === 'delete') {
+      let bestIdx = -1;
+      let bestDist = 99999;
+      for (let si = shamanPlatforms.length - 1; si >= 0; si--) {
+        const sp = shamanPlatforms[si];
+        const pad = 38;
+        if (px >= sp.x - pad && px <= sp.x + sp.w + pad && py >= sp.y - pad && py <= sp.y + sp.h + pad) {
+          const cx = sp.x + sp.w * 0.5, cy = sp.y + sp.h * 0.5;
+          const d = Math.hypot(px - cx, py - cy);
+          if (d < bestDist) { bestDist = d; bestIdx = si; }
+        }
+      }
+      if (bestIdx >= 0) {
+        const removed = shamanPlatforms.splice(bestIdx, 1)[0];
+        const remMesh = dynamicObjects.shamanMeshes.splice(bestIdx, 1)[0];
+        if (remMesh) {
+          worldGroup.remove(remMesh);
+          disposeObjectTree(remMesh);
+        }
+        rebuildPlatformCache();
+        spawnBurst(toWX(removed.x + removed.w * 0.5), toWY(removed.y + removed.h * 0.5, activeLevel.height), 0xf87171, 12, 3.0, { additive: true, grav: 2.0, scale0: 0.95, scaleEnd: 0.05, life: 0.45 });
+        playTone(320, 0.14, 'triangle', 160, 0.14);
+        showToast('Platform deleted!');
+        updateQuestUI();
+      } else {
+        showToast('Tap a Shaman-placed platform to delete it');
+      }
+      return;
+    }
     const dims = selectedSpell === 'crate' ? { w: 72, h: 72 } : (selectedSpell === 'spring' ? { w: 96, h: 36 } : { w: 165, h: 28 });
     const newPlat = {
       id: 'shaman-' + Date.now(),
@@ -2820,6 +2882,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const mesh = createPlatformMesh(newPlat, activeLevel.height);
     worldGroup.add(mesh);
     dynamicObjects.shamanMeshes.push(mesh);
+    spawnBurst(hit.x, hit.y, 0x86efac, 8, 2.4, { additive: true, grav: 1.5, scale0: 0.85, scaleEnd: 0.05, life: 0.38 });
     SFX.shaman();
     updateQuestUI();
   }
@@ -3098,8 +3161,56 @@ function bindHoldBtn(id, onDown, onUp) {
   el.addEventListener('lostpointercapture', end, { passive: false });
 }
 
-bindHoldBtn('pad-left', () => { keys.left = true; }, () => { keys.left = false; });
-bindHoldBtn('pad-right', () => { keys.right = true; }, () => { keys.right = false; });
+bindHoldBtn('pad-left', () => { keys.left = true; keys.right = false; }, () => { keys.left = false; });
+bindHoldBtn('pad-right', () => { keys.right = true; keys.left = false; }, () => { keys.right = false; });
+
+// Allow smooth thumb sliding between Left and Right buttons without lifting!
+(function initDpadSlide() {
+  const cluster = document.getElementById('dpad-cluster');
+  const btnL = document.getElementById('pad-left');
+  const btnR = document.getElementById('pad-right');
+  if (!cluster || !btnL || !btnR) return;
+  let slideId = null;
+  function updateDirFromX(clientX) {
+    const rL = btnL.getBoundingClientRect();
+    const rR = btnR.getBoundingClientRect();
+    const mid = (rL.right + rR.left) * 0.5;
+    if (clientX <= mid) {
+      keys.left = true; keys.right = false;
+      btnL.classList.add('pressed'); btnR.classList.remove('pressed');
+    } else if (clientX <= rR.right + 16) {
+      keys.right = true; keys.left = false;
+      btnR.classList.add('pressed'); btnL.classList.remove('pressed');
+    }
+  }
+  cluster.addEventListener('pointermove', (e) => {
+    if (e.buttons === 0 && e.pointerType === 'mouse') return;
+    const rR = btnR.getBoundingClientRect();
+    if (e.clientX <= rR.right + 14) {
+      slideId = e.pointerId;
+      updateDirFromX(e.clientX);
+    }
+  }, { passive: true });
+  window.addEventListener('pointerup', (e) => {
+    if (slideId !== null && e.pointerId === slideId) {
+      slideId = null;
+      keys.left = false; keys.right = false;
+      btnL.classList.remove('pressed'); btnR.classList.remove('pressed');
+    }
+  });
+})();
+
+// Landscape Fullscreen button on portrait prompt
+(function initLandscapeBtn() {
+  const btn = document.getElementById('btn-rotate-fullscreen');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    try {
+      if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
+    } catch (_) {}
+  });
+})();
 bindHoldBtn('pad-jump', () => { keys.up = true; performJump(); }, () => { keys.up = false; releaseJump(); });
 bindHoldBtn('pad-roll', () => { performRoll(); }, null);
 
@@ -3317,10 +3428,36 @@ function animate(now) {
         let sY = player.squashY * (1 + (!isMoving && player.grounded ? breathe * 0.55 : 0));
         let sXZ = player.squashXZ * (1 - (!isMoving && player.grounded ? breathe * 0.28 : 0));
         if (player.emoteTimer > 0) {
-          player.emoteTimer -= dt;
-          const eb = 1 + Math.sin(player.emoteTimer * 22) * 0.14;
-          sY *= eb;
-          sXZ /= Math.sqrt(eb);
+          player.emoteTimer = Math.max(0, player.emoteTimer - dt);
+          const eProg = 1 - (player.emoteTimer / 1.60);
+          if (player.emoteType === 'wow') {
+            rp.rotation.y = eProg * Math.PI * 2;
+            const eb = 1 + Math.sin(eProg * Math.PI * 4) * 0.14;
+            sY *= eb; sXZ /= Math.sqrt(eb);
+          } else if (player.emoteType === 'cheer') {
+            rp.position.y += Math.abs(Math.sin(eProg * Math.PI * 3)) * 0.24;
+            const eb = 1 + Math.sin(eProg * Math.PI * 6) * 0.15;
+            sY *= eb; sXZ /= Math.sqrt(eb);
+          } else if (player.emoteType === 'love') {
+            rp.rotation.z += Math.sin(eProg * Math.PI * 4) * 0.18;
+            const eb = 1 + Math.sin(eProg * Math.PI * 4) * 0.09;
+            sY *= eb; sXZ /= Math.sqrt(eb);
+          } else if (player.emoteType === 'sleep') {
+            rp.position.y -= 0.08 * Math.sin(eProg * Math.PI);
+            rp.rotation.x += 0.26 * Math.sin(eProg * Math.PI);
+            sY *= 0.90; sXZ *= 1.07;
+          } else {
+            rp.position.y += Math.abs(Math.sin(eProg * Math.PI * 4)) * 0.14;
+            const eb = 1 + Math.sin(player.emoteTimer * 22) * 0.14;
+            sY *= eb; sXZ /= Math.sqrt(eb);
+          }
+        } else {
+          rp.rotation.y *= Math.exp(-16 * dt);
+        }
+        if (player.plantTimer > 0) {
+          const pWave = Math.sin((1 - player.plantTimer / 0.65) * Math.PI);
+          rp.position.y -= pWave * 0.12;
+          rp.rotation.x += pWave * 0.44;
         }
         rp.scale.set(sXZ, sY, sXZ);
       }
@@ -3448,13 +3585,27 @@ function animate(now) {
         armOutT = -0.22; // hug elbows inward around the acorn
         elLT = -0.96;
         elRT = -0.96;
+      } else if (player.plantTimer > 0) {
+        // Rapid two-paw digging & patting soil animation!
+        const dig = Math.sin(t * 28.0);
+        shLT = -0.65 + dig * 0.48;
+        shRT = -0.65 - dig * 0.48;
+        armOutT = 0.05;
+        elLT = -0.55 - Math.max(0, dig) * 0.35;
+        elRT = -0.55 - Math.max(0, -dig) * 0.35;
+      } else if (player.emoteTimer > 0 && player.emoteType === 'love') {
+        // Clasped paws over heart + warm sway
+        shLT = -0.95; shRT = -0.95; armOutT = -0.30; elLT = -1.15; elRT = -1.15;
+      } else if (player.emoteTimer > 0 && player.emoteType === 'sleep') {
+        // Cozy tucked drowsy paws
+        shLT = -0.35; shRT = -0.35; armOutT = -0.10; elLT = -0.95; elRT = -0.95;
       } else if (emoteWave) {
-        const waveOsc = Math.sin(t * 16.0) * 0.32;
-        shLT = -1.65 + waveOsc;
-        shRT = -1.65 - waveOsc;
-        armOutT = 0.48;
-        elLT = -0.45;
-        elRT = -0.45;
+        const waveOsc = Math.sin(t * 18.0) * 0.38;
+        shLT = -1.72 + waveOsc;
+        shRT = -1.72 - waveOsc;
+        armOutT = 0.56;
+        elLT = -0.42;
+        elRT = -0.42;
       }
 
       const armOut = springJ('armOut', armOutT, 30);
@@ -3554,6 +3705,15 @@ function animate(now) {
         if (a.userData.baseCarryScale) a.scale.setScalar(a.userData.baseCarryScale);
         a.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.25 + Math.sin(t * 3.2) * 0.14, 0);
         a.rotation.set(0, t * 1.8, 0);
+      }
+    }
+
+    // Elastic pop-up animation for newly planted farm sprouts
+    for (const fp of dynamicObjects.farmPlots) {
+      if (fp.sprout && fp.growT && fp.growT < 1.0) {
+        fp.growT = Math.min(1.0, fp.growT + dt * 2.6);
+        const s = fp.growT < 0.7 ? (fp.growT / 0.7) * 1.18 : (1.18 - ((fp.growT - 0.7) / 0.3) * 0.18);
+        fp.sprout.scale.setScalar(0.58 * s);
       }
     }
 
@@ -3681,7 +3841,7 @@ function animate(now) {
       if (player.chimneySmokeTimer <= 0) {
         player.chimneySmokeTimer = 0.85 + Math.random() * 0.45;
         const bm = dynamicObjects.burrowMesh;
-        spawnBurst(bm.position.x + 0.44, bm.position.y + 1.38, 0xf8fafc, 1, 0.42, {
+        spawnBurst(bm.position.x + 0.64, bm.position.y + 2.02, 0xf8fafc, 1, 0.42, {
           grav: -0.95, scale0: 0.48, scaleEnd: 1.15, life: 1.35
         });
       }
