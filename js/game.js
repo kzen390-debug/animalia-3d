@@ -719,6 +719,7 @@ const player = {
   wallCoyoteTimer: 0,
   wallCoyoteDir: 0,
   skidDustTimer: 0,
+  rollBufferTimer: 0,
   onSurface: 'grass',
   wallDir: 0,
   rolling: 0,
@@ -2354,7 +2355,7 @@ function loadLevel(levelId) {
   Object.assign(player, {
     x: spX, y: spY, prevX: spX, prevY: spY,
     vx: 0, vy: 0, prevVx: 0, accelX: 0, facing: 1, grounded: false, wasGrounded: false, onSurface: 'grass',
-    coyoteTimer: 0, jumpBufferTimer: 0, wallCoyoteTimer: 0, wallCoyoteDir: 0, skidDustTimer: 0, rollCooldown: 0, jumpCutAllowed: false,
+    coyoteTimer: 0, jumpBufferTimer: 0, wallCoyoteTimer: 0, wallCoyoteDir: 0, skidDustTimer: 0, rollBufferTimer: 0, rollCooldown: 0, jumpCutAllowed: false,
     squashY: 1.0, squashXZ: 1.0, squashYVel: 0, camShake: 0, earLag: 0, earLagVel: 0,
     wallDir: 0, rolling: 0, rollAngle: 0, prevRollAngle: 0, rollDir: 1,
     bodyPitch: 0, bodyRoll: 0, headPitch: 0, headYaw: 0,
@@ -3001,7 +3002,12 @@ function stepPhysics(dt, time) {
   if (player.jumpBufferTimer > 0) player.jumpBufferTimer -= dt;
   if (player.wallCoyoteTimer > 0) player.wallCoyoteTimer -= dt;
   if (player.skidDustTimer > 0) player.skidDustTimer -= dt;
+  if (player.rollBufferTimer > 0) player.rollBufferTimer -= dt;
   if (player.rollCooldown > 0) player.rollCooldown -= dt;
+  if (player.rollBufferTimer > 0 && player.rollCooldown <= 0 && player.rolling <= 0) {
+    player.rollBufferTimer = 0;
+    performRoll();
+  }
   player.wasGrounded = player.grounded;
 
   // v21 Precision horizontal acceleration, skid bite & ice separation
@@ -3424,7 +3430,11 @@ function releaseJump() {
 
 function performRoll() {
   ensureAudio();
-  if (player.rollCooldown > 0 || player.rolling > 0) return;
+  if (player.rollCooldown > 0 || player.rolling > 0) {
+    player.rollBufferTimer = 0.14;
+    return;
+  }
+  player.rollBufferTimer = 0;
   player.rollDuration = 0.48;
   player.rolling = player.rollDuration;
   player.rollCooldown = 0.60;
@@ -3850,14 +3860,20 @@ bindHoldBtn('pad-right', () => { keys.right = true; keys.left = false; }, () => 
   const btnR = document.getElementById('pad-right');
   if (!cluster || !btnL || !btnR) return;
   let slideId = null;
+  function clearSlideKeys() {
+    slideId = null;
+    keys.left = false; keys.right = false;
+    btnL.classList.remove('pressed'); btnR.classList.remove('pressed');
+  }
   function updateDirFromX(clientX) {
     const rL = btnL.getBoundingClientRect();
     const rR = btnR.getBoundingClientRect();
     const mid = (rL.right + rR.left) * 0.5;
-    if (clientX <= mid) {
+    const dead = 6;
+    if (clientX <= mid - dead) {
       keys.left = true; keys.right = false;
       btnL.classList.add('pressed'); btnR.classList.remove('pressed');
-    } else if (clientX <= rR.right + 16) {
+    } else if (clientX >= mid + dead && clientX <= rR.right + 18) {
       keys.right = true; keys.left = false;
       btnR.classList.add('pressed'); btnL.classList.remove('pressed');
     }
@@ -3865,17 +3881,19 @@ bindHoldBtn('pad-right', () => { keys.right = true; keys.left = false; }, () => 
   cluster.addEventListener('pointermove', (e) => {
     if (e.buttons === 0 && e.pointerType === 'mouse') return;
     const rR = btnR.getBoundingClientRect();
-    if (e.clientX <= rR.right + 14) {
+    if (e.clientX <= rR.right + 18) {
       slideId = e.pointerId;
       updateDirFromX(e.clientX);
     }
   }, { passive: true });
-  window.addEventListener('pointerup', (e) => {
-    if (slideId !== null && e.pointerId === slideId) {
-      slideId = null;
-      keys.left = false; keys.right = false;
-      btnL.classList.remove('pressed'); btnR.classList.remove('pressed');
-    }
+  const endSlide = (e) => {
+    if (slideId !== null && e.pointerId === slideId) clearSlideKeys();
+  };
+  window.addEventListener('pointerup', endSlide);
+  window.addEventListener('pointercancel', endSlide);
+  window.addEventListener('blur', () => {
+    clearSlideKeys();
+    keys.up = false;
   });
 })();
 
@@ -4183,6 +4201,8 @@ function animate(now) {
       A.airW += ((!player.grounded && !isRolling ? 1 : 0) - A.airW) * (1 - Math.exp(-36 * dt));
       A.rollW += ((isRolling ? 1 : 0) - A.rollW) * (1 - Math.exp(-28 * dt));
       A.skidW += ((isSkidding ? 1 : 0) - A.skidW) * (1 - Math.exp(-24 * dt));
+      const isWallBrace = !player.grounded && !isRolling && player.wallDir !== 0 && player.vy > 36;
+      A.wallW = (A.wallW || 0) + ((isWallBrace ? 1 : 0) - (A.wallW || 0)) * (1 - Math.exp(-26 * dt));
       // Soft knee/pelvis landing absorption driven by squash compression
       const squashCompression = Math.max(0, 1 - player.squashY);
       A.landCushion += (Math.min(1, squashCompression * 3.8) - A.landCushion) * (1 - Math.exp(-16 * dt));
@@ -4216,7 +4236,7 @@ function animate(now) {
       const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW - A.landCushion * 0.09 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
       const pelvX = springJ('pelvX', A.runW * 0.22 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
       const pelvY = springJ('pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
-      const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
+      const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 - (A.wallW || 0) * player.wallDir * 0.16 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
       if (J.pelvis) {
         J.pelvis.rotation.set(pelvX, pelvY, pelvZ);
         if (J.pelvis.userData.baseY !== undefined) J.pelvis.position.y = J.pelvis.userData.baseY + pelvDipY;
@@ -4263,8 +4283,9 @@ function animate(now) {
       // 7–10. 2-Bone Arms: Snappy Zero-Lag Drive + Two-Handed Acorn Carry Pose + Emote Wave!
       const carryingAcorn = player.hasAcorn && !isRolling;
       const emoteWave = (!carryingAcorn && player.emoteTimer > 0 && (player.emoteType === 'cheer' || player.emoteType === 'happy' || player.emoteType === 'wow'));
-      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      const wallW = A.wallW || 0;
+      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * (1 - wallW * 0.7) - 1.68 * wallW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * (1 - wallW * 0.7) - 0.55 * wallW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
       let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
       let elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
