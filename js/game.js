@@ -469,6 +469,19 @@ function registerComboCollect(wx, wy, baseCoins, labelText) {
 // 3. THREE.JS + THREE-NODE PROCEDURAL SHADER ENGINE
 // =========================================================================
 // (renderer, gameScene, studioScene & isMobileViewport initialized in js/textures.js)
+// v40: Graceful WebGL context loss & recovery guard for mobile browsers
+let webglContextLost = false;
+if (typeof renderer !== 'undefined' && renderer && renderer.domElement) {
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    webglContextLost = true;
+  }, false);
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    webglContextLost = false;
+    if (typeof resize === 'function') resize();
+    if (typeof applyNodeGraphParams === 'function') applyNodeGraphParams();
+  }, false);
+}
 
 const gameCamera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 260);
 const studioCamera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 90);
@@ -863,6 +876,36 @@ sharedFlowerMat.onBeforeCompile = function (shader) {
     transformed.y += cos(uWindTime * 1.7 + _fPhase * 1.3) * 0.012;`
   );
 };
+// v40: Hoisted shared platform grass-card shader material & trim geometries (avoids per-platform shader recompiles)
+const sharedGrassCardGeo = new THREE.PlaneGeometry(0.76, 0.54);
+const sharedGrassCardMat = new THREE.MeshLambertMaterial({
+  map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
+});
+sharedGrassCardMat.userData.shared = true;
+sharedGrassCardMat.onBeforeCompile = function (shader) {
+  shader.uniforms.uWindTime = skyUniforms.uTime;
+  shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <begin_vertex>',
+    `#include <begin_vertex>
+    float _tip = clamp((transformed.y + 0.27) / 0.54, 0.0, 1.0);
+    _tip = _tip * _tip;
+    float _instPhase = 0.0;
+    #ifdef USE_INSTANCING
+      _instPhase = instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.85;
+    #endif
+    float _sway = sin(uWindTime * 1.9 + _instPhase) * 0.065
+                + sin(uWindTime * 3.7 + _instPhase * 1.6) * 0.022;
+    transformed.x += _sway * _tip;`
+  );
+};
+const sharedBeamMat = new THREE.MeshStandardMaterial({ color: 0x6d4728, roughness: 0.88 });
+sharedBeamMat.userData.shared = true;
+const sharedBoltGeo = new THREE.SphereGeometry(0.065, 6, 5);
+const sharedBoltMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.65, roughness: 0.35 });
+sharedBoltMat.userData.shared = true;
+const sharedDripGeo = new THREE.SphereGeometry(0.22, 8, 6);
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -2081,28 +2124,7 @@ function createPlatformMesh(p, levelH) {
       if (flowerIM.instanceColor) flowerIM.instanceColor.needsUpdate = true;
       group.add(flowerIM);
     }
-    const grassCardMat = new THREE.MeshLambertMaterial({
-      map: PROC_TEX.grassCard, alphaTest: 0.34, side: THREE.DoubleSide
-    });
-    grassCardMat.onBeforeCompile = function (shader) {
-      shader.uniforms.uWindTime = skyUniforms.uTime;
-      shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        float _tip = clamp((transformed.y + 0.27) / 0.54, 0.0, 1.0);
-        _tip = _tip * _tip;
-        float _instPhase = 0.0;
-        #ifdef USE_INSTANCING
-          _instPhase = instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.85;
-        #endif
-        float _sway = sin(uWindTime * 1.9 + _instPhase) * 0.065
-                    + sin(uWindTime * 3.7 + _instPhase * 1.6) * 0.022;
-        transformed.x += _sway * _tip;`
-      );
-    };
-    const tuftGeo = new THREE.PlaneGeometry(0.76, 0.54);
-    const tuftIM = new THREE.InstancedMesh(tuftGeo, grassCardMat, tuftSpecs.length * 2);
+    const tuftIM = new THREE.InstancedMesh(sharedGrassCardGeo, sharedGrassCardMat, tuftSpecs.length * 2);
     const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler(), _tc = new THREE.Color();
     for (let f = 0; f < tuftSpecs.length; f++) {
       const ts = tuftSpecs[f];
@@ -2192,14 +2214,11 @@ function createPlatformMesh(p, levelH) {
 
     // Wood cross-beam joists & brass corner bolts along front rim
     if (p.kind === 'wood' || p.kind === 'crate') {
-      const beamMat = new THREE.MeshStandardMaterial({ color: 0x6d4728, roughness: 0.88 });
-      const frontBeam = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.14, 0.14), beamMat);
+      const frontBeam = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.14, 0.14), sharedBeamMat);
       frontBeam.position.set(0, h * 0.5 - capH - 0.04, depth * 0.5 + 0.06);
       group.add(frontBeam);
-      const boltGeo = new THREE.SphereGeometry(0.065, 6, 5);
-      const boltMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.65, roughness: 0.35 });
       const boltCount = Math.max(2, Math.min(6, Math.round(w / 1.8)));
-      const boltIM = new THREE.InstancedMesh(boltGeo, boltMat, boltCount);
+      const boltIM = new THREE.InstancedMesh(sharedBoltGeo, sharedBoltMat, boltCount);
       for (let bi = 0; bi < boltCount; bi++) {
         const bx = -w * 0.44 + (bi / Math.max(1, boltCount - 1)) * w * 0.88;
         _tmpObj3D.position.set(bx, h * 0.5 - capH - 0.04, depth * 0.5 + 0.13);
@@ -2236,8 +2255,7 @@ function createPlatformMesh(p, levelH) {
     // Chocolate glossy drip lip along front rim
     if (p.kind === 'chocolate') {
       const dripCount = Math.max(3, Math.min(10, Math.round(w / 1.1)));
-      const dripGeo = new THREE.SphereGeometry(0.22, 8, 6);
-      const dripIM = new THREE.InstancedMesh(dripGeo, capMat, dripCount);
+      const dripIM = new THREE.InstancedMesh(sharedDripGeo, capMat, dripCount);
       for (let di = 0; di < dripCount; di++) {
         const dx = -w * 0.45 + (di + 0.5) * (w * 0.90 / dripCount);
         const dropLen = 0.7 + hash2(di, p.x, 41) * 1.15;
@@ -2313,7 +2331,7 @@ function createPlatformMesh(p, levelH) {
 
 function disposeObjectTree(root) {
   root.traverse((obj) => {
-    if (obj.geometry && obj.geometry !== sharedPebbleGeo && obj.geometry !== sharedCliffRockGeo && obj.geometry !== sharedFlowerGeo) {
+    if (obj.geometry && !SHARED_GEOS.has(obj.geometry)) {
       obj.geometry.dispose();
     }
     if (!obj.material) return;
@@ -4832,11 +4850,11 @@ function animate(now) {
       }
     }
 
-    renderer.render(gameScene, gameCamera);
+    if (!webglContextLost) renderer.render(gameScene, gameCamera);
   } else {
     studioPivot.rotation.y += dt * 0.7 * shaderState.spin;
     orbitControls.update();
-    renderer.render(studioScene, studioCamera);
+    if (!webglContextLost) renderer.render(studioScene, studioCamera);
   }
 }
 
