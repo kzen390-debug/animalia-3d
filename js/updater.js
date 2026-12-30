@@ -1,6 +1,6 @@
 // Animalia 3D — Cloudflare Workers Native In-App Updater (Android + Web)
 (function initAnimaliaUpdater() {
-  const APP_VERSION = '1.0.27';
+  const APP_VERSION = '1.0.28';
   const APP_VERSION_CODE = 26;
   const UPDATER_URL = 'https://animalia-3d-updater.kaelbuilds-apps.workers.dev/version';
 
@@ -72,7 +72,7 @@
       // Web browser fallback only (never opens browser when running inside the Android APK!)
       window.open(apkUrl, '_blank', 'noopener');
     } else {
-      setProgress(0, 'Native updater unavailable in this build. Please install v1.0.27 APK once.');
+      setProgress(0, 'Native updater unavailable in this build. Please install v1.0.28 APK once.');
     }
   }
 
