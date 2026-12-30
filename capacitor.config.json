@@ -1,0 +1,13 @@
+{
+  "appId": "com.animalia3d.game",
+  "appName": "Animalia 3D",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#1e3a28"
+  }
+}
