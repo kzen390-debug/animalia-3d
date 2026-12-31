@@ -1050,11 +1050,15 @@ sharedAcornSparkleMat.userData.shared = true;
 const sharedRivalMarkerGeo = new THREE.OctahedronGeometry(0.15, 0);
 const sharedRivalMarkerMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 sharedRivalMarkerMat.userData.shared = true;
+// v68: Hoisted golden Checkpoint Lantern Aura Ring (registered in SHARED_GEOS)
+const sharedCpHaloGeo = new THREE.TorusGeometry(0.32, 0.022, 6, 20);
+const sharedCpHaloMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72 });
+sharedCpHaloMat.userData.shared = true;
 [
   sharedBurrowPostGeo, sharedBurrowFinialGeo, sharedBurrowFlagGeo,
   sharedBurrowBuntingGeo, sharedBurrowRopeGeo,
   sharedAcornHaloGeo, sharedAcornInnerHaloGeo, sharedAcornSparkleGeo,
-  sharedRivalMarkerGeo
+  sharedRivalMarkerGeo, sharedCpHaloGeo
 ].forEach((g) => { SHARED_GEOS.add(g); });
 
 // v65: Lazy-cached, dirty-checked HUD DOM helper to eliminate ~480+ per-second getElementById & style thrashing
@@ -3329,6 +3333,12 @@ function loadLevel(levelId) {
     glowLight.position.set(0, -0.42, 0.25);
     lanternPivot.add(glowLight);
 
+    const haloRing = new THREE.Mesh(sharedCpHaloGeo, sharedCpHaloMat);
+    haloRing.userData.shared = true;
+    haloRing.position.set(0, -0.42, 0);
+    haloRing.visible = false;
+    lanternPivot.add(haloRing);
+
     cpGroup.add(lanternPivot);
     cpGroup.position.set(toWX(cp.x), toWY(cp.y, activeLevel.height), -0.35);
     worldGroup.add(cpGroup);
@@ -3338,6 +3348,7 @@ function loadLevel(levelId) {
       pivot: lanternPivot,
       glassMat,
       glowLight,
+      haloRing,
       lit: false,
       swingAngle: 0,
       swingVel: 0
@@ -5901,10 +5912,10 @@ function animate(now) {
       let eyeOpenY = 1.0;
       if (player.blinkDur > 0) {
         eyeOpenY = 0.10;
-      } else if (player.happyTimer > 0 || (player.emote && player.emoteTimer > 0)) {
+      } else if (player.happyTimer > 0 || (player.emoteTimer > 0 && player.emoteType !== 'wow')) {
         eyeOpenY = 0.62;
-      } else if (player.exciteTimer > 0 || (!player.grounded && player.vy > 360)) {
-        eyeOpenY = 1.15;
+      } else if (player.exciteTimer > 0 || (player.emoteTimer > 0 && player.emoteType === 'wow') || (!player.grounded && player.vy > 360)) {
+        eyeOpenY = 1.16;
       }
 
       // Grounded world placement (feet stay planted on grass; stride bob is driven anatomically on Pelvis!)
@@ -6092,8 +6103,19 @@ function animate(now) {
       if (J.head) J.head.rotation.set(headX, headY, headZ);
       if (J.heroRibbonL || J.heroRibbonR) {
         const hSpdNorm = Math.min(1.3, Math.hypot(player.vx, player.vy * 0.35) / 280);
-        if (J.heroRibbonL) J.heroRibbonL.rotation.x = -0.14 - hSpdNorm * 0.62 + Math.sin(t * 15) * 0.18;
-        if (J.heroRibbonR) J.heroRibbonR.rotation.x = -0.14 - hSpdNorm * 0.62 + Math.cos(t * 15 + 0.8) * 0.18;
+        const hUpd = A.updraftW || 0;
+        const hBoost = A.boostW || 0;
+        const ribFreq = 15 + hUpd * 6 + hBoost * 9;
+        const ribAmp = 0.18 + hUpd * 0.14 + hBoost * 0.12;
+        const ribBase = -0.14 - hSpdNorm * 0.62 + hUpd * 0.72 - hBoost * 0.42;
+        if (J.heroRibbonL) {
+          J.heroRibbonL.rotation.x = ribBase + Math.sin(t * ribFreq) * ribAmp;
+          J.heroRibbonL.rotation.y = turnBank * 0.85;
+        }
+        if (J.heroRibbonR) {
+          J.heroRibbonR.rotation.x = ribBase + Math.cos(t * ribFreq + 0.8) * ribAmp;
+          J.heroRibbonR.rotation.y = turnBank * 0.85;
+        }
       }
 
       // 5 & 6. Ears: spring-damped wind drag (lags head by 0.65 rad) + playful idle ear-flick + updraft breeze lift
@@ -6299,6 +6321,12 @@ function animate(now) {
         const pulse = 1.45 + Math.sin(t * 5.2 + ci) * 0.25;
         cp.glassMat.emissiveIntensity = pulse;
         cp.glowLight.intensity = 1.65 + Math.sin(t * 4.7 + ci) * 0.3;
+        if (cp.haloRing) {
+          cp.haloRing.visible = true;
+          cp.haloRing.rotation.y = t * 2.4 + ci;
+          cp.haloRing.rotation.x = Math.PI * 0.35 + Math.sin(t * 2.8 + ci) * 0.22;
+          cp.haloRing.scale.setScalar(0.95 + Math.sin(t * 4.6 + ci) * 0.10);
+        }
       }
     }
 
@@ -7208,7 +7236,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.67',
+    version: '1.0.68',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
