@@ -3109,6 +3109,9 @@ function stepPhysics(dt, time) {
       player.jumpCutAllowed = false;
       keys.up = false;
       triggerSquash(1.26, 2.0);
+      player.earLagVel += 3.6;
+      player.exciteTimer = 0.55;
+      triggerHaptic(16);
       spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
       SFX.jump();
     }
@@ -4245,7 +4248,11 @@ function animate(now) {
         if (speedRatio > 0.32 && (crossedUp || crossedDown)) {
           const footSign = crossedUp ? 1 : -1;
           player.stepDustSign = footSign;
-          spawnBurst(targetX + footSign * 0.14, targetY + 0.03, player.onSurface === 'ice' ? 0xe0f2fe : 0xeadcc6, 2, 0.95, { grav: 4.5, scale0: 0.55, scaleEnd: 0.05, life: 0.32 });
+          const surfCol = player.onSurface === 'ice' ? 0xe0f2fe
+            : (player.onSurface === 'chocolate' ? 0x7c4a2d
+              : (player.onSurface === 'grass' ? 0xd9ead3
+                : (player.onSurface === 'spring' ? 0xd8b4fe : 0xeadcc6)));
+          spawnBurst(targetX + footSign * 0.14, targetY + 0.03, surfCol, 2, 0.95, { additive: player.onSurface === 'ice', grav: 4.5, scale0: 0.55, scaleEnd: 0.05, life: 0.32 });
           if (player.onSurface !== 'ice') SFX.step(footSign > 0 ? 1.0 : 0.92);
         }
       }
@@ -4390,6 +4397,8 @@ function animate(now) {
       A.skidW += ((isSkidding ? 1 : 0) - A.skidW) * (1 - Math.exp(-24 * dt));
       const isWallBrace = !player.grounded && !isRolling && player.wallDir !== 0 && player.vy > 36;
       A.wallW = (A.wallW || 0) + ((isWallBrace ? 1 : 0) - (A.wallW || 0)) * (1 - Math.exp(-26 * dt));
+      const isVineHang = Boolean(player.onVine);
+      A.vineW = (A.vineW || 0) + ((isVineHang ? 1 : 0) - (A.vineW || 0)) * (1 - Math.exp(-24 * dt));
       // Soft knee/pelvis landing absorption driven by squash compression
       const squashCompression = Math.max(0, 1 - player.squashY);
       A.landCushion += (Math.min(1, squashCompression * 3.8) - A.landCushion) * (1 - Math.exp(-16 * dt));
@@ -4471,8 +4480,10 @@ function animate(now) {
       const carryingAcorn = player.hasAcorn && !isRolling;
       const emoteWave = (!carryingAcorn && player.emoteTimer > 0 && (player.emoteType === 'cheer' || player.emoteType === 'happy' || player.emoteType === 'wow'));
       const wallW = A.wallW || 0;
-      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * (1 - wallW * 0.7) - 1.68 * wallW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * (1 - wallW * 0.7) - 0.55 * wallW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      const vineW = A.vineW || 0;
+      const airMask = (1 - wallW * 0.7) * (1 - vineW * 0.85);
+      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
       let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
       let elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
@@ -4519,8 +4530,9 @@ function animate(now) {
       if (J.elbowR) J.elbowR.rotation.x = elR;
 
       // 11–14. 2-Bone Legs: Ground-Locked Snappy Stride (zero-delay omega=54, full reach, crisp push-off!)
-      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
-      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const vineSwingLag = Math.max(-0.55, Math.min(0.55, -player.vineVel * 0.16)) * (A.vineW || 0);
+      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) * (1 - (A.vineW || 0) * 0.8) + vineSwingLag - 0.32 * (A.vineW || 0) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) * (1 - (A.vineW || 0) * 0.8) + vineSwingLag - 0.18 * (A.vineW || 0) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
       const hipL = springJ('hipL', hipLT, 54);
       const hipR = springJ('hipR', hipRT, 54);
 
