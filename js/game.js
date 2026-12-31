@@ -3352,7 +3352,9 @@ function stepPhysics(dt, time) {
   const maxSpeed = (isChoc ? 195 : 330) * speedMul * (player.rolling > 0 ? 1.48 : 1);
   const baseAccel = isIce
     ? PHYS.iceAccel
-    : (player.grounded ? PHYS.groundAccel : (nearApex ? PHYS.apexAirAccel : PHYS.airAccel));
+    : (player.grounded
+      ? PHYS.groundAccel
+      : ((nearApex ? PHYS.apexAirAccel : PHYS.airAccel) * (player.inUpdraft ? 1.22 : 1.0)));
   const turnBoost = isIce
     ? PHYS.turnBoostIce
     : (player.grounded ? PHYS.turnBoostGround : PHYS.turnBoostAir);
@@ -3458,11 +3460,13 @@ function stepPhysics(dt, time) {
     : (falling ? PHYS.fallGrav : PHYS.riseGrav);
   if (nearApex && player.wallDir === 0) grav *= PHYS.apexGravMul;
   player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
-  // v43: Rising Meadow Updraft Wind Vents (buoyant sky lift; hold Jump for extra soar!)
+  // v43/v46: Rising Meadow Updraft Wind Vents (buoyant sky lift + inUpdraft state for soar pose & steering)
+  player.inUpdraft = false;
   if (dynamicObjects.updrafts.length > 0 && !player.onVine) {
     for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
       const ud = dynamicObjects.updrafts[ui].data;
       if (player.x >= ud.x && player.x <= ud.x + ud.w && player.y <= ud.y + 12 && player.y >= ud.y - ud.h) {
+        player.inUpdraft = true;
         const boost = keys.up ? 1.22 : 1.0;
         player.vy = Math.max(-440, player.vy - ud.force * boost * dt);
         player.grounded = false;
@@ -4595,6 +4599,8 @@ function animate(now) {
       A.wallW = (A.wallW || 0) + ((isWallBrace ? 1 : 0) - (A.wallW || 0)) * (1 - Math.exp(-26 * dt));
       const isVineHang = Boolean(player.onVine);
       A.vineW = (A.vineW || 0) + ((isVineHang ? 1 : 0) - (A.vineW || 0)) * (1 - Math.exp(-24 * dt));
+      const isUpdraftSoar = Boolean(player.inUpdraft && !player.grounded && !isRolling && !player.onVine);
+      A.updraftW = (A.updraftW || 0) + ((isUpdraftSoar ? 1 : 0) - (A.updraftW || 0)) * (1 - Math.exp(-18 * dt));
       // Soft knee/pelvis landing absorption driven by squash compression
       const squashCompression = Math.max(0, 1 - player.squashY);
       A.landCushion += (Math.min(1, squashCompression * 3.8) - A.landCushion) * (1 - Math.exp(-16 * dt));
@@ -4652,17 +4658,20 @@ function animate(now) {
       const headZ = springJ('headZ',  sinHead * 0.045 * A.runW - turnBank * 0.30 + Math.sin(t * 1.05) * 0.05 * idleW, 15);
       if (J.head) J.head.rotation.set(headX, headY, headZ);
 
-      // 5 & 6. Ears: spring-damped wind drag (lags head by 0.65 rad) + playful idle ear-flick
+      // 5 & 6. Ears: spring-damped wind drag (lags head by 0.65 rad) + playful idle ear-flick + updraft breeze lift
+      const updW = A.updraftW || 0;
       const earFlick = Math.pow(Math.max(0, Math.sin(t * 0.72)), 12) * 0.28 * idleW;
-      const earLRot = springJ('earL', player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12) - earFlick, 18);
-      const earRRot = springJ('earR', player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12), 17);
+      const earWindL = updW * (0.36 + Math.sin(t * 16.0) * 0.14);
+      const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14);
+      const earLRot = springJ('earL', player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12) - earFlick + earWindL, 18);
+      const earRRot = springJ('earR', player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12) + earWindR, 17);
       if (J.earL) J.earL.rotation.x = earLRot;
       if (J.earR) J.earR.rotation.x = earRRot;
 
-      // Flowing Explorer Scarf Tails (pure wind & velocity secondary motion!)
-      const scarfLift = A.runW * 0.58 + fallW * 0.85 - riseW * 0.35 + A.rollW * 0.40;
-      const scarfFlutterL = Math.sin(t * (4.5 + A.runW * 13.0)) * (0.08 + A.runW * 0.24 + A.airW * 0.20);
-      const scarfFlutterR = Math.sin(t * (4.8 + A.runW * 13.0) + 1.1) * (0.08 + A.runW * 0.22 + A.airW * 0.18);
+      // Flowing Explorer Scarf Tails (pure wind, updraft billow & velocity secondary motion!)
+      const scarfLift = A.runW * 0.58 + fallW * 0.85 - riseW * 0.35 * (1 - updW) + updW * 1.15 + A.rollW * 0.40;
+      const scarfFlutterL = Math.sin(t * (4.5 + A.runW * 13.0 + updW * 14.0)) * (0.08 + A.runW * 0.24 + A.airW * 0.20 + updW * 0.28);
+      const scarfFlutterR = Math.sin(t * (4.8 + A.runW * 13.0 + updW * 14.0) + 1.1) * (0.08 + A.runW * 0.22 + A.airW * 0.18 + updW * 0.26);
       if (J.scarfL) {
         J.scarfL.rotation.x = springJ('scarfLX', scarfLift + scarfFlutterL, 16);
         J.scarfL.rotation.y = springJ('scarfLY', turnBank * 1.2 + scarfFlutterL * 0.6, 15);
@@ -4677,10 +4686,11 @@ function animate(now) {
       const emoteWave = (!carryingAcorn && player.emoteTimer > 0 && (player.emoteType === 'cheer' || player.emoteType === 'happy' || player.emoteType === 'wow'));
       const wallW = A.wallW || 0;
       const vineW = A.vineW || 0;
-      const airMask = (1 - wallW * 0.7) * (1 - vineW * 0.85);
-      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
-      let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
+      const airMask = (1 - wallW * 0.7) * (1 - vineW * 0.85) * (1 - updW * 0.75);
+      const updArmWave = Math.sin(t * 11.0) * 0.24 * updW;
+      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask + (-0.95 + updArmWave) * updW - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask + (-0.95 - updArmWave) * updW - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) * (1 - updW * 0.5) + 0.62 * updW + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
       let elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
 
@@ -4727,8 +4737,9 @@ function animate(now) {
 
       // 11–14. 2-Bone Legs: Ground-Locked Snappy Stride (zero-delay omega=54, full reach, crisp push-off!)
       const vineSwingLag = Math.max(-0.55, Math.min(0.55, -player.vineVel * 0.16)) * (A.vineW || 0);
-      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) * (1 - (A.vineW || 0) * 0.8) + vineSwingLag - 0.32 * (A.vineW || 0) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
-      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) * (1 - (A.vineW || 0) * 0.8) + vineSwingLag - 0.18 * (A.vineW || 0) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const updLegFlutter = Math.sin(t * 12.0) * 0.34 * updW;
+      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 + updLegFlutter) * updW + vineSwingLag - 0.32 * (A.vineW || 0) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 - updLegFlutter) * updW + vineSwingLag - 0.18 * (A.vineW || 0) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
       const hipL = springJ('hipL', hipLT, 54);
       const hipR = springJ('hipR', hipRT, 54);
 
