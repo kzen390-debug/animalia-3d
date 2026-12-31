@@ -2750,6 +2750,8 @@ function clearWorld() {
   dynamicObjects.pollenPoints = null;
   dynamicObjects.heroShadow = null;
   dynamicObjects.acornShadow = null;
+  dynamicObjects.acornHalo = null;
+  dynamicObjects.burrowPennants = [];
   dynamicObjects.butterfliesIM = null;
   dynamicObjects.butterflies = [];
   dynamicObjects.birdsIM = null;
@@ -3143,6 +3145,15 @@ function loadLevel(levelId) {
     aShad.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.025, 0);
     worldGroup.add(aShad);
     dynamicObjects.acornShadow = aShad;
+    // v56: Gleaming orbiting Golden Aura Halo around uncollected Golden Acorn
+    const haloMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.032, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72 })
+    );
+    haloMesh.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.52, 0);
+    haloMesh.rotation.set(Math.PI * 0.38, 0.2, 0);
+    worldGroup.add(haloMesh);
+    dynamicObjects.acornHalo = haloMesh;
   }
 
   // Mount Sculta Hamster Burrow + cozy lantern point light
@@ -3167,6 +3178,34 @@ function loadLevel(levelId) {
     bLight.position.set(toWX(levelHole.x) - 0.35, toWY(levelHole.y, activeLevel.height) + 1.2, 0.95);
     worldGroup.add(bLight);
     dynamicObjects.burrowLight = bLight;
+    // v56: High-craft Meadow Finish-Line Pennant Posts framing the Burrow on race stages
+    if (activeLevel.acorn && activeLevel.id !== 'home') {
+      const postMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.82 });
+      const finialMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.28, metalness: 0.8 });
+      const flagMatL = new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#065f46', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
+      const flagMatR = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#92400e', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
+      const postGeo = new THREE.CylinderGeometry(0.065, 0.085, 2.35, 8);
+      const finialGeo = new THREE.SphereGeometry(0.12, 10, 10);
+      const flagGeo = new THREE.PlaneGeometry(0.76, 0.44, 4, 1);
+      const bx = toWX(levelHole.x);
+      const by = toWY(levelHole.y, activeLevel.height);
+      [-1.55, 1.55].forEach((ox, idx) => {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(bx + ox, by + 1.15, -0.18);
+        post.castShadow = true;
+        worldGroup.add(post);
+        const fin = new THREE.Mesh(finialGeo, finialMat);
+        fin.position.set(bx + ox, by + 2.38, -0.18);
+        worldGroup.add(fin);
+        const flagPivot = new THREE.Group();
+        flagPivot.position.set(bx + ox, by + 2.02, -0.18);
+        const flag = new THREE.Mesh(flagGeo, idx === 0 ? flagMatL : flagMatR);
+        flag.position.set(idx === 0 ? -0.38 : 0.38, 0, 0);
+        flagPivot.add(flag);
+        worldGroup.add(flagPivot);
+        dynamicObjects.burrowPennants.push({ pivot: flagPivot, phase: idx * Math.PI * 0.8 });
+      });
+    }
   }
 
   // v23: Ground-projected soft contact shadow beneath hero (height-aware scale & fade)
@@ -3182,20 +3221,31 @@ function loadLevel(levelId) {
   worldGroup.add(hShad);
   dynamicObjects.heroShadow = hShad;
 
-  // v54: Spawn 3D AI Rival Racer NPC on all race stages (races you to the Golden Acorn & back to the Burrow!)
+  // v56: Spawn Full 15-Joint Articulated 3D AI Rival Racer NPC (rotates Fox/Bunny/Cat per stage!)
   const isRaceStage = Boolean(activeLevel.acorn && (activeLevel.hole || activeLevel.burrow) && activeLevel.id !== 'home');
   const rankPill = document.getElementById('race-rank-pill');
   if (isRaceStage) {
-    const rivalHeroId = selectedHeroId === 'fox' ? 'bunny' : 'fox';
+    const rivalRoster = ['fox', 'bunny', 'cat'].filter((id) => id !== selectedHeroId);
+    const stageHash = (currentLevelId || '').split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const rivalHeroId = rivalRoster[stageHash % rivalRoster.length] || 'fox';
+    const rivalLabel = rivalHeroId === 'fox' ? 'FOX' : (rivalHeroId === 'bunny' ? 'BUNNY' : 'CAT');
     const rivalGroup = new THREE.Group();
+    const rivalRollPivot = new THREE.Group();
+    rivalRollPivot.position.set(0, 0.56, 0);
     const rivalModel = cloneScultaModel(rivalHeroId, 0.94);
-    rivalGroup.add(rivalModel);
-    const markerMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
-    const markerMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), markerMat);
-    markerMesh.position.set(0, 1.72, 0);
+    rivalModel.position.set(0, -0.56, 0);
+    rivalRollPivot.add(rivalModel);
+    rivalGroup.add(rivalRollPivot);
+
+    const { parts: rParts, joints: rJoints } = rigCharacterSkeleton(rivalGroup, rivalModel);
+    attachCharacterPolish(rJoints, rParts, true);
+
+    const markerMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const markerMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), markerMat);
+    markerMesh.position.set(0, 1.78, 0);
     rivalGroup.add(markerMesh);
-    const rivalAcorn = cloneScultaModel('acorn', 0.42);
-    rivalAcorn.position.set(0, 0.56, 0.36);
+    const rivalAcorn = cloneScultaModel('acorn', 0.44);
+    rivalAcorn.position.set(0, 0.56, 0.34);
     rivalAcorn.visible = false;
     rivalGroup.add(rivalAcorn);
 
@@ -3204,16 +3254,30 @@ function loadLevel(levelId) {
     rivalGroup.position.set(toWX(startX), toWY(startY, activeLevel.height), -0.42);
     worldGroup.add(rivalGroup);
 
+    // Grounded contact shadow disc beneath AI Rival
+    const rShad = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.30, 0.64),
+      new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.44, depthWrite: false })
+    );
+    rShad.rotation.x = -Math.PI / 2;
+    rShad.position.set(toWX(startX), toWY(startY, activeLevel.height) + 0.026, -0.42);
+    worldGroup.add(rShad);
+
     dynamicObjects.rival = {
       id: rivalHeroId,
+      label: rivalLabel,
       mesh: rivalGroup,
+      rollPivot: rivalRollPivot,
       model: rivalModel,
+      joints: rJoints,
       marker: markerMesh,
       acornMesh: rivalAcorn,
+      shadowMesh: rShad,
       x: startX, y: startY, vx: 0, vy: 0,
       facing: 1, grounded: true,
       hasAcorn: false, finished: false,
       runPhase: 0, jumpCd: 0,
+      rolling: 0, rollCd: 1.6, rollAngle: 0, wallKickCd: 0,
       stuckTimer: 0, lastX: startX, lastY: startY,
       wasFirst: true, leadCd: 1.5, dustTimer: 0, ridingPlat: null
     };
@@ -4223,44 +4287,77 @@ function stepPhysics(dt, time) {
       const dxGoal = goalTarget.x - rv.x;
       const dir = Math.abs(dxGoal) > 10 ? Math.sign(dxGoal) : 0;
       if (dir !== 0) rv.facing = dir;
-      const rubber = Math.max(0.76, Math.min(1.18, 0.91 + (pProg - rProg) * 0.44));
-      const targetSpd = dir * 248 * rubber;
-      rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * 8.5);
-      rv.vy = Math.min(780, rv.vy + 1520 * dt);
       if (rv.jumpCd > 0) rv.jumpCd -= dt;
       if (rv.leadCd > 0) rv.leadCd -= dt;
+      if (rv.rollCd > 0) rv.rollCd -= dt;
+      if (rv.wallKickCd > 0) rv.wallKickCd -= dt;
+      if (rv.rolling > 0) {
+        rv.rolling = Math.max(0, rv.rolling - dt);
+        rv.rollAngle += dt * 16.5;
+      } else {
+        rv.rollAngle = 0;
+      }
+
+      const rubber = Math.max(0.78, Math.min(1.22, 0.92 + (pProg - rProg) * 0.46));
+      const baseSpd = rv.rolling > 0 ? 375 : (252 * rubber);
+      const targetSpd = dir * baseSpd;
+      rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * (rv.rolling > 0 ? 12 : 8.5));
+      rv.vy = Math.min(780, rv.vy + 1520 * dt);
 
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
         const ud = dynamicObjects.updrafts[ui].data;
         if (rv.x >= ud.x - 8 && rv.x <= ud.x + ud.w + 8 && rv.y <= ud.y + 24 && rv.y >= ud.y - ud.h) {
-          rv.vy = Math.max(-450, rv.vy - (ud.force + 340) * dt);
+          rv.vy = Math.max(-460, rv.vy - (ud.force + 350) * dt);
           rv.grounded = false;
         }
       }
       for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
         const br = dynamicObjects.boostRings[bi].data;
         if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 38) {
-          rv.vx = br.vx * 0.92;
-          rv.vy = br.vy * 0.92;
+          rv.vx = br.vx * 0.94;
+          rv.vy = br.vy * 0.94;
           rv.grounded = false;
         }
       }
 
-      if (rv.grounded && rv.jumpCd <= 0 && dir !== 0) {
-        const probeX = rv.x + dir * 34;
-        let groundAhead = false;
+      // Proactive multi-platform lookahead + Roll-Dash straightaways + Wall-Kick climbing
+      if (dir !== 0) {
+        const probeNear = rv.x + dir * 36;
+        const probeFar = rv.x + dir * 115;
+        let groundNear = false;
+        let groundFar = false;
         let wallAhead = false;
+        let higherPlatAhead = false;
         for (let pi = 0; pi < cachedPlatforms.length; pi++) {
           const p = cachedPlatforms[pi];
           if (p.collapsed) continue;
-          if (probeX >= p.x && probeX <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundAhead = true;
-          if (probeX >= p.x - 6 && probeX <= p.x + p.w + 6 && p.y < rv.y - 16 && p.y + p.h > rv.y - 44) wallAhead = true;
+          if (probeNear >= p.x && probeNear <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundNear = true;
+          if (probeFar >= p.x && probeFar <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundFar = true;
+          if (probeNear >= p.x - 6 && probeNear <= p.x + p.w + 6 && p.y < rv.y - 16 && p.y + p.h > rv.y - 46) wallAhead = true;
+          if (probeFar >= p.x && probeFar <= p.x + p.w && p.y < rv.y - 34 && p.y > rv.y - 155) higherPlatAhead = true;
         }
-        const needClimb = (goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 260);
-        if (!groundAhead || wallAhead || needClimb) {
-          rv.vy = needClimb ? -635 : -595;
-          rv.grounded = false;
-          rv.jumpCd = 0.40;
+
+        if (rv.grounded && rv.jumpCd <= 0) {
+          const needClimb = (goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead;
+          if (!groundNear || wallAhead || needClimb) {
+            rv.vy = needClimb ? -640 : -600;
+            rv.grounded = false;
+            rv.rolling = 0;
+            rv.jumpCd = 0.38;
+          } else if (groundNear && groundFar && rv.rollCd <= 0 && rv.rolling <= 0 && Math.abs(dxGoal) > 150 && (pProg - rProg > -0.08)) {
+            // Trigger authentic Roll-Dash speed burst on open straightaways!
+            rv.rolling = 0.44;
+            rv.rollCd = 3.1;
+            rv.rollAngle = 0;
+            spawnBurst(toWX(rv.x - dir * 14), toWY(rv.y, activeLevel.height) + 0.12, 0x38bdf8, 5, 2.0, { grav: 2.5, scale0: 0.55, scaleEnd: 0.05, life: 0.30 });
+          }
+        } else if (!rv.grounded && wallAhead && rv.wallKickCd <= 0 && rv.vy > -120) {
+          // Authentic Rival Wall-Kick on vertical shafts & tall cliffs
+          rv.vy = -575;
+          rv.vx = -dir * 285;
+          rv.facing = -dir;
+          rv.wallKickCd = 0.36;
+          spawnBurst(toWX(rv.x + dir * 16), toWY(rv.y - 22, activeLevel.height), 0xffffff, 5, 2.1, { grav: 3.5, scale0: 0.48, scaleEnd: 0.05, life: 0.28 });
         }
       }
 
@@ -4331,11 +4428,11 @@ function stepPhysics(dt, time) {
       if (!rv.hasAcorn && acornPt && Math.hypot(rv.x - acornPt.x, (rv.y - 24) - acornPt.y) < 58) {
         rv.hasAcorn = true;
         if (rv.acornMesh) rv.acornMesh.visible = true;
-        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, 'RIVAL GOT ACORN!', 'combo');
+        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, `${rv.label || 'RIVAL'} GOT ACORN!`, 'combo');
       } else if (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 64) {
         rv.finished = true;
         rv.vx = 0;
-        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, 'RIVAL FINISHED!', 'spring');
+        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, `${rv.label || 'RIVAL'} FINISHED!`, 'spring');
       }
     }
 
@@ -4348,7 +4445,7 @@ function stepPhysics(dt, time) {
         spawnPopup(
           toWX(player.x),
           toWY(player.y, activeLevel.height) + 1.45,
-          isFirst ? 'OVERTAKE! 1ST!' : 'RIVAL IN 1ST!',
+          isFirst ? `PASSED ${rv.label || 'RIVAL'}! 1ST!` : `${rv.label || 'RIVAL'} IN 1ST!`,
           isFirst ? 'combo' : 'spring'
         );
       }
@@ -5791,23 +5888,75 @@ function animate(now) {
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
-    // v54: Animate 3D AI Rival Racer NPC
+    // v56: Animate Golden Acorn Halo & Burrow Finish-Line Pennants
+    if (dynamicObjects.acornHalo) {
+      dynamicObjects.acornHalo.visible = !player.hasAcorn;
+      if (!player.hasAcorn) {
+        dynamicObjects.acornHalo.rotation.z = t * 2.1;
+        dynamicObjects.acornHalo.rotation.y = t * 1.3;
+        const hPulse = 1.0 + Math.sin(t * 4.2) * 0.08;
+        dynamicObjects.acornHalo.scale.setScalar(hPulse);
+      }
+    }
+    if (dynamicObjects.burrowPennants && dynamicObjects.burrowPennants.length) {
+      for (let pi = 0; pi < dynamicObjects.burrowPennants.length; pi++) {
+        const bp = dynamicObjects.burrowPennants[pi];
+        bp.pivot.rotation.y = Math.sin(t * 3.6 + bp.phase) * 0.24;
+        bp.pivot.rotation.z = Math.sin(t * 2.4 + bp.phase) * 0.06;
+      }
+    }
+    // v56: Full 15-Joint Articulated Animation for 3D AI Rival Racer NPC
     if (dynamicObjects.rival && dynamicObjects.rival.mesh) {
       const rv = dynamicObjects.rival;
       const absRv = Math.abs(rv.vx);
-      if (rv.grounded && absRv > 18) rv.runPhase += absRv * dt * 0.062;
-      const rvBob = rv.grounded && absRv > 18 ? Math.abs(Math.sin(rv.runPhase)) * 0.11 : Math.sin(t * 3.0) * 0.03;
+      const spdNorm = Math.min(1, absRv / 260);
+      if (rv.grounded && absRv > 18) rv.runPhase += absRv * dt * 0.064;
+      const rvBob = rv.rolling > 0 ? 0.04 : (rv.grounded && absRv > 18 ? Math.abs(Math.sin(rv.runPhase)) * 0.11 : Math.sin(t * 3.0) * 0.03);
       rv.mesh.position.set(toWX(rv.x), toWY(rv.y, activeLevel.height) + rvBob, -0.42);
       const targetYaw = rv.facing >= 0 ? Math.PI * 0.42 : -Math.PI * 0.42;
-      rv.mesh.rotation.y += (targetYaw - rv.mesh.rotation.y) * Math.min(1, dt * 12);
+      rv.mesh.rotation.y += (targetYaw - rv.mesh.rotation.y) * Math.min(1, dt * 13);
+
+      if (rv.rollPivot) {
+        rv.rollPivot.rotation.x = rv.rolling > 0 ? rv.rollAngle : (rv.grounded ? Math.min(0.18, absRv * 0.0005) : Math.max(-0.22, Math.min(0.22, -rv.vy * 0.0003)));
+      }
       if (rv.model) {
-        const stretch = rv.grounded ? (1 + Math.sin(rv.runPhase * 2) * 0.04) : (rv.vy < 0 ? 1.12 : 0.92);
+        const stretch = rv.rolling > 0 ? 0.92 : (rv.grounded ? (1 + Math.sin(rv.runPhase * 2) * 0.04) : (rv.vy < 0 ? 1.13 : 0.91));
         rv.model.scale.set(0.94 / Math.sqrt(stretch), 0.94 * stretch, 0.94 / Math.sqrt(stretch));
-        rv.model.rotation.x = rv.grounded ? Math.min(0.16, absRv * 0.00045) : Math.max(-0.18, Math.min(0.18, -rv.vy * 0.00028));
+      }
+      // Drive Rival's 15-joint skeleton (legs, arms, ears, tail, head, crimson racing ribbons!)
+      const rj = rv.joints;
+      if (rj) {
+        const stride = rv.grounded ? Math.sin(rv.runPhase) * 0.72 * spdNorm : 0.45;
+        if (rj.hipL) rj.hipL.rotation.x = stride;
+        if (rj.hipR) rj.hipR.rotation.x = -stride;
+        if (rj.kneeL) rj.kneeL.rotation.x = Math.max(0, -stride * 0.85);
+        if (rj.kneeR) rj.kneeR.rotation.x = Math.max(0, stride * 0.85);
+        if (rv.hasAcorn) {
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = -1.04; rj.shoulderL.rotation.z = -0.32; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.04; rj.shoulderR.rotation.z = 0.32; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -1.12;
+          if (rj.elbowR) rj.elbowR.rotation.x = -1.12;
+        } else {
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = -stride * 0.85; rj.shoulderL.rotation.z = 0.12; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = stride * 0.85; rj.shoulderR.rotation.z = -0.12; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -0.35 - Math.abs(stride) * 0.35;
+          if (rj.elbowR) rj.elbowR.rotation.x = -0.35 - Math.abs(stride) * 0.35;
+        }
+        const earBounce = (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005)));
+        if (rj.earL) rj.earL.rotation.x = -0.10 + earBounce;
+        if (rj.earR) rj.earR.rotation.x = -0.10 - earBounce * 0.8;
+        if (rj.tail) rj.tail.rotation.y = Math.sin(t * (4.5 + spdNorm * 6)) * 0.32;
+        if (rj.rivalRibbonL) rj.rivalRibbonL.rotation.x = -0.15 - spdNorm * 0.55 + Math.sin(t * 14) * 0.18;
+        if (rj.rivalRibbonR) rj.rivalRibbonR.rotation.x = -0.15 - spdNorm * 0.55 + Math.cos(t * 14 + 0.8) * 0.18;
+      }
+      if (rv.shadowMesh) {
+        rv.shadowMesh.position.set(toWX(rv.x), toWY(rv.y, activeLevel.height) + 0.026, -0.42);
+        const sScale = rv.grounded ? 1.0 : 0.72;
+        rv.shadowMesh.scale.set(sScale, sScale, 1);
       }
       if (rv.marker) {
         rv.marker.rotation.y = t * 3.0;
-        rv.marker.position.y = 1.72 + Math.sin(t * 4.5) * 0.08;
+        rv.marker.position.y = 1.78 + Math.sin(t * 4.5) * 0.08;
       }
     }
     // v54: Update live Jump Hold Power Bar
