@@ -259,6 +259,35 @@ const LEVELS = {
     ],
     jumpTargets: [], farmPlots: []
   },
+  'stage-08': {
+    id: 'stage-08', name: 'Stage 08', theme: 'Skyward Glade',
+    width: 2620, height: 660,
+    platforms: [
+      { id: 'glade-base', x: 0, y: 460, w: 460, h: 170, kind: 'grass' },
+      { id: 'wind-perch-1', x: 640, y: 315, w: 240, h: 42, kind: 'wood' },
+      { id: 'glade-crumb', x: 945, y: 315, w: 160, h: 36, kind: 'wood', crumble: true },
+      { id: 'glade-hub', x: 1170, y: 325, w: 320, h: 280, kind: 'grass' },
+      { id: 'glade-ferry', x: 1680, y: 315, w: 195, h: 38, kind: 'wood', move: { axis: 'x', range: 95, speed: 1.5, phase: 0.3 } },
+      { id: 'sky-sanctuary', x: 2150, y: 185, w: 470, h: 320, kind: 'grass' }
+    ],
+    updrafts: [
+      { x: 470, y: 500, w: 155, h: 310, force: 1650 },
+      { x: 1945, y: 420, w: 185, h: 340, force: 1780 }
+    ],
+    vines: [],
+    spawn: { x: 130, y: 460 },
+    burrow: { x: 105, y: 460 },
+    acorn: { x: 2410, y: 150 },
+    checkpoints: [{ x: 1310, y: 325 }],
+    coins: [
+      { x: 545, y: 400 }, { x: 545, y: 320 }, { x: 545, y: 245 },
+      { x: 760, y: 270 }, { x: 1025, y: 270 },
+      { x: 1775, y: 265 },
+      { x: 2035, y: 310 }, { x: 2035, y: 220 }, { x: 2035, y: 140 },
+      { x: 2265, y: 145 }
+    ],
+    jumpTargets: [], farmPlots: []
+  },
   'home': {
     id: 'home', name: 'Home', theme: 'My Meadow Sandbox',
     width: 1600, height: 540, spawn: { x: 500, y: 390 },
@@ -362,6 +391,7 @@ const LEVEL_PAR_TIMES = {
   'stage-05':    [24, 38],
   'stage-06':    [28, 44],
   'stage-07':    [29, 45],
+  'stage-08':    [30, 48],
   'home':        [25, 45]
 };
 const RECORDS_KEY = 'animalia3d_v21_records';
@@ -745,6 +775,7 @@ const dynamicObjects = {
   checkpoints: [],
   movingPlatforms: [],
   crumblePlatforms: [],
+  updrafts: [],
   coinsIM: null,
   coins: [],
   acornLight: null,
@@ -813,6 +844,7 @@ const player = {
   onPlatform: null,
   rodeMover: false,
   triggeredCrumble: false,
+  usedUpdraft: false,
   plantedCount: 0,
   levelComplete: false,
   emoteTimer: 0,
@@ -2421,6 +2453,7 @@ function clearWorld() {
   dynamicObjects.checkpoints = [];
   dynamicObjects.movingPlatforms = [];
   dynamicObjects.crumblePlatforms = [];
+  dynamicObjects.updrafts = [];
   dynamicObjects.mistRibbons = [];
   dynamicObjects.mistRibbonsIM = null;
   dynamicObjects.coinsIM = null;
@@ -2483,7 +2516,7 @@ function loadLevel(levelId) {
     hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
-    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, plantedCount: 0, levelComplete: false,
+    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, usedUpdraft: false, plantedCount: 0, levelComplete: false,
     checkpoint: null, checkpointLit: false,
     wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
@@ -2519,6 +2552,40 @@ function loadLevel(levelId) {
         baseWY: pMesh.position.y
       });
     }
+  }
+
+  // v43: Build Rising Meadow Updraft Wind Vent Columns (thermal lift + rising breeze rings)
+  for (const ud of (activeLevel.updrafts || [])) {
+    const udGroup = new THREE.Group();
+    const uwx = toWX(ud.x + ud.w * 0.5);
+    const uwy = toWY(ud.y, activeLevel.height);
+    const uwW = ud.w * SCALE;
+    const uwH = ud.h * SCALE;
+    udGroup.position.set(uwx, uwy, 0);
+
+    const colMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd, transparent: true, opacity: 0.14,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+    });
+    const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(uwW * 0.42, uwW * 0.34, uwH, 12, 1, true), colMat);
+    colMesh.position.y = uwH * 0.5;
+    udGroup.add(colMesh);
+
+    const ringGeo = new THREE.TorusGeometry(uwW * 0.36, 0.045, 6, 16);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe, transparent: true, opacity: 0.52,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
+    const rings = [];
+    for (let ri = 0; ri < 3; ri++) {
+      const rMesh = new THREE.Mesh(ringGeo, ringMat);
+      rMesh.rotation.x = Math.PI * 0.5;
+      rMesh.position.y = (ri / 3) * uwH;
+      udGroup.add(rMesh);
+      rings.push({ mesh: rMesh, phase: ri / 3 });
+    }
+    worldGroup.add(udGroup);
+    dynamicObjects.updrafts.push({ data: ud, group: udGroup, rings, uwH, uwx, uwy });
   }
 
   // v27: Build Handcrafted 3D Meadow Lantern Checkpoint Posts
@@ -2855,6 +2922,14 @@ function getLevelTasks() {
       { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
     ];
   }
+  if (currentLevelId === 'stage-08') {
+    return [
+      { label: 'Ride the rising wind updraft to the sky perch', done: player.usedUpdraft },
+      { label: 'Light the Glade Lantern Checkpoint', done: player.checkpointLit },
+      { label: 'Grab the Golden Acorn in Skyward Glade', done: player.hasAcorn || player.levelComplete },
+      { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
+    ];
+  }
   return [
     { label: 'Free Play! Press Tab for Shaman Mode', done: shamanMode },
     { label: 'Click anywhere in Shaman Mode to spawn 3D props', done: shamanPlatforms.length > 0 },
@@ -2990,7 +3065,7 @@ function triggerVictory() {
   SFX.win();
   updateQuestUI();
 
-  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'stage-07', 'home'];
+  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'stage-07', 'stage-08', 'home'];
   const idx = order.indexOf(currentLevelId);
   const nextId = order[(idx + 1) % order.length];
   const nextLvl = LEVELS[nextId];
@@ -3303,6 +3378,30 @@ function stepPhysics(dt, time) {
     : (falling ? PHYS.fallGrav : PHYS.riseGrav);
   if (nearApex && player.wallDir === 0) grav *= PHYS.apexGravMul;
   player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
+  // v43: Rising Meadow Updraft Wind Vents (buoyant sky lift; hold Jump for extra soar!)
+  if (dynamicObjects.updrafts.length > 0 && !player.onVine) {
+    for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
+      const ud = dynamicObjects.updrafts[ui].data;
+      if (player.x >= ud.x && player.x <= ud.x + ud.w && player.y <= ud.y + 12 && player.y >= ud.y - ud.h) {
+        const boost = keys.up ? 1.22 : 1.0;
+        player.vy = Math.max(-440, player.vy - ud.force * boost * dt);
+        player.grounded = false;
+        player.jumpCutAllowed = false;
+        player.exciteTimer = Math.max(player.exciteTimer || 0, 0.25);
+        player.earLagVel += 4.5 * dt;
+        if (!player.usedUpdraft) {
+          player.usedUpdraft = true;
+          questDirty = true;
+          triggerHaptic(12);
+          spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.0, 'UPDRAFT', 'combo');
+        }
+        if (Math.random() < dt * 10) {
+          spawnBurst(toWX(player.x + (Math.random() - 0.5) * 32), toWY(player.y, activeLevel.height) + 0.1, 0xe0f2fe, 1, 1.4, { additive: true, grav: -3.2, scale0: 0.5, scaleEnd: 0.05, life: 0.35 });
+        }
+        break;
+      }
+    }
+  }
 
   // Move X & resolve wall collisions with 10px top-ledge corner forgiveness
   const allPlatforms = cachedPlatforms;
@@ -4871,6 +4970,19 @@ function animate(now) {
         rIM.setMatrixAt(i, _tmpObj3D.matrix);
       }
       rIM.instanceMatrix.needsUpdate = true;
+    }
+    if (dynamicObjects.updrafts.length > 0) {
+      for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
+        const uo = dynamicObjects.updrafts[ui];
+        for (let ri = 0; ri < uo.rings.length; ri++) {
+          const rg = uo.rings[ri];
+          const frac = (t * 0.62 + rg.phase) % 1.0;
+          rg.mesh.position.y = frac * uo.uwH;
+          const sc = 0.72 + Math.sin(frac * Math.PI) * 0.38;
+          rg.mesh.scale.set(sc, sc, 1);
+          rg.mesh.rotation.z = t * 1.4 + ri;
+        }
+      }
     }
     if (dynamicObjects.dandelionIM && dynamicObjects.dandelions.length > 0) {
       const dIM = dynamicObjects.dandelionIM;
