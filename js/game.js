@@ -2989,6 +2989,8 @@ function loadLevel(levelId) {
     pivot.add(knotCore, knotBand, tassel);
 
     worldGroup.add(pivot);
+    v.angle = 0;
+    v.angVel = 0;
     dynamicObjects.vineMesh = pivot;
     dynamicObjects.vineAnchor = v;
   }
@@ -3373,40 +3375,66 @@ function stepPhysics(dt, time) {
   if (player.vineLaunchTimer > 0) player.vineLaunchTimer = Math.max(0, player.vineLaunchTimer - dt);
   if (player.plantTimer > 0) player.plantTimer = Math.max(0, player.plantTimer - dt);
 
-  // Vine swinging with true pendulum pumping & conserved tangential launch momentum!
+  // v52: Realistic gravity-driven pendulum vine physics (alpha = -(g/L)*sin(theta), phase-aware pumping, true tangential release)
   if (player.onVine) {
     const v = player.onVine;
-    const accel = -Math.sin(player.vineAngle) * 16.5;
-    let push = 0;
-    if (keys.left) { push = -11.5; player.facing = -1; }
-    if (keys.right) { push = 11.5; player.facing = 1; }
-    player.vineVel += (accel + push) * dt;
-    player.vineVel = Math.max(-4.8, Math.min(4.8, player.vineVel * Math.pow(0.92, dt)));
+    const L = Math.max(90, v.length);
+    const VINE_G = 1480;
+    const inputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    if (inputDir !== 0) player.facing = inputDir;
+    const gravAccel = -(VINE_G / L) * Math.sin(player.vineAngle);
+    const pumpingWith = inputDir === 0 || Math.abs(player.vineVel) < 0.55 || Math.sign(inputDir) === Math.sign(player.vineVel);
+    const phaseScale = 0.28 + 0.72 * Math.max(0, Math.cos(player.vineAngle));
+    const pumpAccel = inputDir * (490 / L) * phaseScale * (pumpingWith ? 1.0 : 0.52);
+    player.vineVel += (gravAccel + pumpAccel) * dt;
+    player.vineVel *= Math.exp(-0.22 * dt);
+    player.vineVel = Math.max(-4.4, Math.min(4.4, player.vineVel));
     player.vineAngle += player.vineVel * dt;
-    if (player.vineAngle > 1.38) { player.vineAngle = 1.38; player.vineVel = Math.min(0, player.vineVel); }
-    if (player.vineAngle < -1.38) { player.vineAngle = -1.38; player.vineVel = Math.max(0, player.vineVel); }
-    player.x = v.x + Math.sin(player.vineAngle) * v.length;
-    player.y = v.y + Math.cos(player.vineAngle) * v.length;
+    const maxAngle = 1.30;
+    if (player.vineAngle > maxAngle) {
+      player.vineAngle = maxAngle;
+      if (player.vineVel > 0) player.vineVel *= -0.18;
+    } else if (player.vineAngle < -maxAngle) {
+      player.vineAngle = -maxAngle;
+      if (player.vineVel < 0) player.vineVel *= -0.18;
+    }
+    v.angle = player.vineAngle;
+    v.angVel = player.vineVel;
+    const handOffset = player.h * 0.58;
+    player.x = v.x + Math.sin(player.vineAngle) * L;
+    player.y = v.y + Math.cos(player.vineAngle) * L + handOffset;
+    player.vx = Math.cos(player.vineAngle) * player.vineVel * L;
+    player.vy = -Math.sin(player.vineAngle) * player.vineVel * L;
     if (dynamicObjects.vineMesh) dynamicObjects.vineMesh.rotation.z = player.vineAngle;
     if (keys.up) {
-      const tangVx = Math.cos(player.vineAngle) * player.vineVel * v.length * 1.55;
-      const tangVy = -Math.abs(Math.sin(player.vineAngle) * player.vineVel * v.length) * 0.55;
-      player.vx = Math.max(-780, Math.min(780, tangVx));
-      player.vy = Math.min(-360, -490 * jumpMul + tangVy);
+      const tangVx = Math.cos(player.vineAngle) * player.vineVel * L;
+      const tangVy = -Math.sin(player.vineAngle) * player.vineVel * L;
+      const jumpKickY = -270 * jumpMul;
+      const jumpKickX = inputDir * 65;
+      player.vx = Math.max(-720, Math.min(720, tangVx + jumpKickX));
+      player.vy = Math.max(-680, Math.min(260, tangVy + jumpKickY));
       if (Math.abs(player.vx) > 40) player.facing = Math.sign(player.vx);
+      v.angVel = player.vineVel * 0.68 - Math.sign(player.vx || player.facing) * 0.32;
       player.onVine = null;
-      player.vineLaunchTimer = 0.65;
+      player.vineLaunchTimer = 0.60;
       player.vineGraceTimer = 0.38;
       player.jumpCutAllowed = false;
       keys.up = false;
-      triggerSquash(1.26, 2.0);
-      player.earLagVel += 3.6;
+      triggerSquash(1.24, 1.9);
+      player.earLagVel += 3.2;
       player.exciteTimer = 0.55;
       triggerHaptic(16);
-      spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
+      spawnBurst(toWX(player.x), toWY(player.y - handOffset, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
       SFX.jump();
     }
     return;
+  } else if (dynamicObjects.vineAnchor) {
+    const v = dynamicObjects.vineAnchor;
+    const L = Math.max(90, v.length);
+    const breeze = Math.sin(time * 1.45) * 0.36;
+    const freeAccel = -(1480 / L) * Math.sin(v.angle || 0) + breeze;
+    v.angVel = ((v.angVel || 0) + freeAccel * dt) * Math.exp(-0.95 * dt);
+    v.angle = Math.max(-1.32, Math.min(1.32, (v.angle || 0) + v.angVel * dt));
   }
 
   // v35: Update moving timber ferries/elevators and carry grounded player smoothly
@@ -3676,26 +3704,41 @@ function stepPhysics(dt, time) {
     }
   }
 
-  // Move X & resolve wall collisions with 10px top-ledge corner forgiveness
+  // v52: Unified-width swept X/wall & Y/ground collision (zero corner deadzones, moving-platform push/swept grounding, tight trampoline pad)
   const allPlatforms = cachedPlatforms;
+  const bodyHalfW = player.w * 0.45;
+  const prevOnPlatform = player.onPlatform;
   player.x += player.vx * dt;
-  player.x = Math.max(20, Math.min(activeLevel.width - 20, player.x));
+  player.x = Math.max(bodyHalfW + 4, Math.min(activeLevel.width - bodyHalfW - 4, player.x));
   player.wallDir = 0;
 
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
     if (p.collapsed) continue;
     if (player.y > p.y + PHYS.ledgeSnapPx && player.y - player.h < p.y + p.h - 4) {
-      if (player.x + player.w / 2 > p.x && player.x - player.w / 2 < p.x + p.w) {
-        if (player.vx > 0) {
-          player.x = p.x - player.w / 2;
-          player.vx = 0;
+      const overlapL = (player.x + bodyHalfW) - p.x;
+      const overlapR = (p.x + p.w) - (player.x - bodyHalfW);
+      if (overlapL > 0 && overlapR > 0) {
+        const relVx = player.vx - ((p.dx || 0) / dt);
+        if (relVx > 0 || (relVx === 0 && overlapL <= overlapR)) {
+          player.x = p.x - bodyHalfW;
+          if (player.vx > 0) player.vx = 0;
           player.wallDir = 1;
           player.wallCoyoteTimer = 0.115;
           player.wallCoyoteDir = 1;
-        } else if (player.vx < 0) {
-          player.x = p.x + p.w + player.w / 2;
-          player.vx = 0;
+        } else {
+          player.x = p.x + p.w + bodyHalfW;
+          if (player.vx < 0) player.vx = 0;
+          player.wallDir = -1;
+          player.wallCoyoteTimer = 0.115;
+          player.wallCoyoteDir = -1;
+        }
+      } else if (!player.grounded) {
+        if (keys.right && Math.abs((player.x + bodyHalfW) - p.x) <= 1.5) {
+          player.wallDir = 1;
+          player.wallCoyoteTimer = 0.115;
+          player.wallCoyoteDir = 1;
+        } else if (keys.left && Math.abs((player.x - bodyHalfW) - (p.x + p.w)) <= 1.5) {
           player.wallDir = -1;
           player.wallCoyoteTimer = 0.115;
           player.wallCoyoteDir = -1;
@@ -3704,87 +3747,131 @@ function stepPhysics(dt, time) {
     }
   }
 
-  // Move Y & resolve floor/ceiling collisions
+  // Move Y & resolve highest valid floor / trampoline pad / ceiling collisions
   const prevY = player.y;
   const prevVy = player.vy;
   player.y += player.vy * dt;
   player.grounded = false;
   player.onPlatform = null;
 
+  let bestFloor = null;
+  let bestSpringPad = null;
+  let bestCeiling = null;
+
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
     if (p.collapsed) continue;
-    if (player.x + player.w / 2 > p.x + 2 && player.x - player.w / 2 < p.x + p.w - 2) {
-      if (player.vy >= 0 && prevY <= p.y + 12 && player.y >= p.y) {
-        player.y = p.y;
-        player.grounded = true;
-        player.onPlatform = p;
-        if (p.move && !player.rodeMover) {
-          player.rodeMover = true;
-          questDirty = true;
-        }
-        if (p.crumble && p.crumbleState === 'solid') {
-          p.crumbleState = 'shaking';
-          p.crumbleTimer = 0.65;
-          if (!player.triggeredCrumble) {
-            player.triggeredCrumble = true;
-            questDirty = true;
-          }
-          triggerHaptic(10);
-        }
-        player.coyoteTimer = PHYS.coyoteTime;
-        player.onSurface = p.kind;
-        if (!player.touchedSurfaces.has(p.kind)) {
-          player.touchedSurfaces.add(p.kind);
-          questDirty = true;
-        }
+    if (player.x + bodyHalfW > p.x && player.x - bodyHalfW < p.x + p.w) {
+      const prevPlatY = p.y - (p.dy || 0);
+      const prevPlatBottom = (p.y + p.h) - (p.dy || 0);
+      const relVy = player.vy - ((p.dy || 0) / dt);
+      const snapTol = Math.max(PHYS.ledgeSnapPx, Math.abs(p.dy || 0) + 5);
+      const wasRiding = (prevOnPlatform === p);
 
-        if (p.kind === 'spring') {
-          player.vy = -790 * jumpMul;
-          player.grounded = false;
-          player.coyoteTimer = 0;
-          player.jumpCutAllowed = false;
-          triggerSquash(1.30, 2.2);
-          addCamShake(0.20);
-          SFX.bouncePunch();
-          const wx = toWX(player.x), wy = toWY(player.y, activeLevel.height);
-          spawnBurst(wx, wy + 0.08, 0xc084fc, 8, 2.8, { additive: true, ring: true, grav: 0.4, scale0: 0.9, scaleEnd: 1.85, life: 0.34 });
-          spawnBurst(wx, wy + 0.14, 0xf5d0fe, 8, 3.6, { additive: true, grav: 4.5, scale0: 0.8, scaleEnd: 0.05, life: 0.42 });
-          spawnPopup(wx, wy + 1.0, 'BOUNCE', 'spring');
-          player.exciteTimer = 0.65;
-          triggerHaptic(22);
-          for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
-            const tr = dynamicObjects.trampolines[ti];
-            if (tr.platform === p) { tr.comp = 0.42; tr.vel = -2.4; break; }
+      // Tight visual trampoline pad check: only bounces when feet actually contact the centered purple mat (~52px wide, raised 14px)
+      if (p.kind === 'spring') {
+        const padCx = p.x + p.w * 0.5;
+        const padHalfW = Math.min(26, p.w * 0.28);
+        const padTopY = p.y - 14;
+        if (Math.abs(player.x - padCx) <= padHalfW) {
+          const hitPadFromAbove = player.vy >= 0 && prevY <= padTopY + 16 && player.y >= padTopY;
+          const steppedOntoPad = prevVy >= 0 && Math.abs(player.y - p.y) <= 6 && Math.abs(player.x - padCx) <= padHalfW - 3;
+          if (hitPadFromAbove || steppedOntoPad) {
+            if (!bestSpringPad || padTopY < bestSpringPad.padTopY) {
+              bestSpringPad = { p, padTopY };
+            }
           }
-        } else {
-          if (!player.wasGrounded && prevVy > 140) {
-            const impact = Math.min(1, (prevVy - 140) / 560);
-            triggerSquash(0.84 - impact * 0.19, -2.0 - impact * 2.5);
-            player.earLagVel -= 4.0 + impact * 6.0;
-            addCamShake(impact * 0.18);
-            SFX.land(impact);
-            spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.05, 0xe7d8c0, 5 + Math.round(impact * 5), 1.6 + impact * 1.4, { grav: 4.2, scale0: 0.75 + impact * 0.4, scaleEnd: 0.05, life: 0.38 });
-          }
-          player.vy = 0;
-          player.jumpCutAllowed = false;
-        }
-      } else if (player.vy < 0 && prevY - player.h >= p.y + p.h - 10 && player.y - player.h <= p.y + p.h) {
-        // v34: Upward ceiling corner-nudge (14px outer edge forgiveness preserves jump flow around overhangs)
-        const leftOverlap = (player.x + player.w / 2) - p.x;
-        const rightOverlap = (p.x + p.w) - (player.x - player.w / 2);
-        const cornerSnap = 14;
-        if (leftOverlap > 0 && leftOverlap <= cornerSnap && player.vx <= 60) {
-          player.x = Math.max(20, p.x - player.w / 2 - 1);
-        } else if (rightOverlap > 0 && rightOverlap <= cornerSnap && player.vx >= -60) {
-          player.x = Math.min(activeLevel.width - 20, p.x + p.w + player.w / 2 + 1);
-        } else {
-          player.y = p.y + p.h + player.h;
-          player.vy = 0;
-          triggerSquash(0.88, -1.2);
-          addCamShake(0.06);
         }
       }
+
+      if ((relVy >= -20 && prevY <= prevPlatY + snapTol && player.y >= p.y - 0.5) ||
+          (wasRiding && player.vy >= 0 && Math.abs(player.y - p.y) <= Math.max(10, Math.abs(p.dy || 0) + 4))) {
+        if (!bestFloor || p.y < bestFloor.y) {
+          bestFloor = p;
+        }
+      } else if (player.vy < 0 && prevY - player.h >= prevPlatBottom - 10 && player.y - player.h <= p.y + p.h) {
+        if (!bestCeiling || (p.y + p.h) > (bestCeiling.y + bestCeiling.h)) {
+          bestCeiling = p;
+        }
+      }
+    }
+  }
+
+  if (bestSpringPad) {
+    const p = bestSpringPad.p;
+    player.y = bestSpringPad.padTopY;
+    player.vy = -790 * jumpMul;
+    player.grounded = false;
+    player.onPlatform = null;
+    player.coyoteTimer = 0;
+    player.jumpCutAllowed = false;
+    player.onSurface = 'spring';
+    if (!player.touchedSurfaces.has('spring')) {
+      player.touchedSurfaces.add('spring');
+      questDirty = true;
+    }
+    triggerSquash(1.30, 2.2);
+    addCamShake(0.20);
+    SFX.bouncePunch();
+    const wx = toWX(player.x), wy = toWY(player.y, activeLevel.height);
+    spawnBurst(wx, wy + 0.08, 0xc084fc, 8, 2.8, { additive: true, ring: true, grav: 0.4, scale0: 0.9, scaleEnd: 1.85, life: 0.34 });
+    spawnBurst(wx, wy + 0.14, 0xf5d0fe, 8, 3.6, { additive: true, grav: 4.5, scale0: 0.8, scaleEnd: 0.05, life: 0.42 });
+    spawnPopup(wx, wy + 1.0, 'BOUNCE', 'spring');
+    player.exciteTimer = 0.65;
+    triggerHaptic(22);
+    for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
+      const tr = dynamicObjects.trampolines[ti];
+      if (tr.platform === p) { tr.comp = 0.42; tr.vel = -2.4; break; }
+    }
+  } else if (bestFloor) {
+    const p = bestFloor;
+    player.y = p.y;
+    player.grounded = true;
+    player.onPlatform = p;
+    if (p.move && !player.rodeMover) {
+      player.rodeMover = true;
+      questDirty = true;
+    }
+    if (p.crumble && p.crumbleState === 'solid') {
+      p.crumbleState = 'shaking';
+      p.crumbleTimer = 0.65;
+      if (!player.triggeredCrumble) {
+        player.triggeredCrumble = true;
+        questDirty = true;
+      }
+      triggerHaptic(10);
+    }
+    player.coyoteTimer = PHYS.coyoteTime;
+    player.onSurface = p.kind;
+    if (!player.touchedSurfaces.has(p.kind)) {
+      player.touchedSurfaces.add(p.kind);
+      questDirty = true;
+    }
+    if (!player.wasGrounded && prevVy > 140) {
+      const impact = Math.min(1, (prevVy - 140) / 560);
+      triggerSquash(0.84 - impact * 0.19, -2.0 - impact * 2.5);
+      player.earLagVel -= 4.0 + impact * 6.0;
+      addCamShake(impact * 0.18);
+      SFX.land(impact);
+      spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.05, 0xe7d8c0, 5 + Math.round(impact * 5), 1.6 + impact * 1.4, { grav: 4.2, scale0: 0.75 + impact * 0.4, scaleEnd: 0.05, life: 0.38 });
+    }
+    player.vy = 0;
+    player.jumpCutAllowed = false;
+  } else if (bestCeiling) {
+    const p = bestCeiling;
+    // v34: Upward ceiling corner-nudge (14px outer edge forgiveness preserves jump flow around overhangs)
+    const leftOverlap = (player.x + bodyHalfW) - p.x;
+    const rightOverlap = (p.x + p.w) - (player.x - bodyHalfW);
+    const cornerSnap = 14;
+    if (leftOverlap > 0 && leftOverlap <= cornerSnap && player.vx <= 60) {
+      player.x = Math.max(bodyHalfW + 4, p.x - bodyHalfW - 1);
+    } else if (rightOverlap > 0 && rightOverlap <= cornerSnap && player.vx >= -60) {
+      player.x = Math.min(activeLevel.width - bodyHalfW - 4, p.x + p.w + bodyHalfW + 1);
+    } else {
+      player.y = p.y + p.h + player.h;
+      player.vy = 0;
+      triggerSquash(0.88, -1.2);
+      addCamShake(0.06);
     }
   }
 
@@ -3857,19 +3944,27 @@ function stepPhysics(dt, time) {
     }
   }
 
-  // Vine catch check
-  if (!player.grounded && dynamicObjects.vineAnchor && player.vy > -180) {
+  // v52: Vine catch check using live vine angle + true 2D tangential momentum projection
+  if (!player.grounded && dynamicObjects.vineAnchor && player.vy > -220 && player.vineGraceTimer <= 0) {
     const v = dynamicObjects.vineAnchor;
-    const tipX = v.x + Math.sin(Math.sin(time * 2) * 0.14) * v.length;
-    const tipY = v.y + Math.cos(Math.sin(time * 2) * 0.14) * v.length;
-    if (Math.hypot(player.x - tipX, (player.y - 24) - tipY) < 58) {
-      if (player.vineGraceTimer <= 0) {
-        player.onVine = v;
-        player.vineAngle = Math.atan2(player.x - v.x, Math.max(20, player.y - v.y));
-        player.vineVel = Math.max(-3.8, Math.min(3.8, (player.vx / Math.max(80, v.length)) * 1.25));
-        player.usedVine = true;
-        SFX.shaman();
-      }
+    const L = Math.max(90, v.length);
+    const vAng = v.angle || 0;
+    const handY = player.y - player.h * 0.58;
+    const tipX = v.x + Math.sin(vAng) * L;
+    const tipY = v.y + Math.cos(vAng) * L;
+    const midX = v.x + Math.sin(vAng) * (L * 0.80);
+    const midY = v.y + Math.cos(vAng) * (L * 0.80);
+    const dTip = Math.hypot(player.x - tipX, handY - tipY);
+    const dMid = Math.hypot(player.x - midX, handY - midY);
+    if (dTip < 46 || dMid < 38) {
+      player.onVine = v;
+      player.vineAngle = Math.max(-1.22, Math.min(1.22, Math.atan2(player.x - v.x, Math.max(24, handY - v.y))));
+      const tangSpeed = player.vx * Math.cos(player.vineAngle) - player.vy * Math.sin(player.vineAngle);
+      player.vineVel = Math.max(-4.2, Math.min(4.2, (tangSpeed / L) * 0.94 + (v.angVel || 0) * 0.25));
+      v.angle = player.vineAngle;
+      v.angVel = player.vineVel;
+      player.usedVine = true;
+      SFX.shaman();
     }
   }
 
@@ -4721,12 +4816,18 @@ function animate(now) {
       } else {
         rp.position.y += (0.58 - rp.position.y) * (1 - Math.exp(-18 * dt));
         let targetPitchX = 0;
-        if (player.wallDir !== 0 && !player.grounded) targetPitchX = -0.15;
-        else if (!player.grounded) targetPitchX = Math.max(-0.18, Math.min(0.20, -player.vy * 0.00028));
-        else if (player.onVine) targetPitchX = player.vineVel * 0.12;
+        let targetRollZ = 0;
+        if (player.onVine) {
+          targetPitchX = Math.max(-0.24, Math.min(0.24, player.vineVel * 0.08));
+          targetRollZ = player.vineAngle * 0.82;
+        } else if (player.wallDir !== 0 && !player.grounded) {
+          targetPitchX = -0.15;
+        } else if (!player.grounded) {
+          targetPitchX = Math.max(-0.18, Math.min(0.20, -player.vy * 0.00028));
+        }
 
         player.bodyPitch += (targetPitchX - player.bodyPitch) * (1 - Math.exp(-12 * dt));
-        player.bodyRoll *= Math.exp(-14 * dt);
+        player.bodyRoll += (targetRollZ - player.bodyRoll) * (1 - Math.exp(-14 * dt));
         rp.rotation.x = player.bodyPitch;
         rp.rotation.z = player.bodyRoll;
 
@@ -5040,9 +5141,11 @@ function animate(now) {
       }
     }
 
-    // Gentle vine idle sway
+    // v52: Render live free-swinging vine angle
     if (dynamicObjects.vineMesh && !player.onVine) {
-      dynamicObjects.vineMesh.rotation.z = Math.sin(t * 2.0) * 0.14;
+      dynamicObjects.vineMesh.rotation.z = dynamicObjects.vineAnchor
+        ? (dynamicObjects.vineAnchor.angle || 0)
+        : Math.sin(t * 2.0) * 0.14;
     }
 
     // v27: Animate Meadow Lantern Checkpoints (pendulum swing + warm ember pulse)
