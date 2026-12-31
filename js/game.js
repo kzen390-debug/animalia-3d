@@ -971,7 +971,19 @@ const sharedCpPostMat = new THREE.MeshStandardMaterial({ color: '#78350f', rough
 sharedCpPostMat.userData.shared = true;
 const sharedCpIronMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
 sharedCpIronMat.userData.shared = true;
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo]);
+// v45: Shared woodland toadstool mushroom geometries & mood-reactive cap material
+const sharedMushroomStemGeo = new THREE.CylinderGeometry(0.032, 0.046, 0.16, 6);
+sharedMushroomStemGeo.translate(0, 0.08, 0);
+const sharedMushroomCapGeo = new THREE.SphereGeometry(0.115, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.56);
+sharedMushroomCapGeo.scale(1.12, 0.78, 1.12);
+const sharedMushroomStemMat = new THREE.MeshStandardMaterial({ color: '#f5efe6', roughness: 0.90 });
+sharedMushroomStemMat.userData.shared = true;
+const sharedMushroomCapMat = new THREE.MeshStandardMaterial({
+  color: '#ffffff', emissive: '#fef08a', emissiveIntensity: 0.04,
+  roughness: 0.62, metalness: 0.04
+});
+sharedMushroomCapMat.userData.shared = true;
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -2146,6 +2158,7 @@ function createPlatformMesh(p, levelH) {
     const tuftSpecs = [];
     const pebbleSpecs = [];
     const flowerSpecs = [];
+    const mushroomSpecs = [];
     const platSeed = Math.round(p.x * 0.1 + p.y * 0.3);
     for (let cl = 0; cl < clumpCount; cl++) {
       // Irregular clump anchor along the platform (leaves natural open grass clearings between clumps)
@@ -2192,6 +2205,27 @@ function createPlatformMesh(p, levelH) {
           });
         }
       }
+      // v45: Collect cozy clustered woodland toadstool mushrooms nestled at clump edges
+      if (hash2(cl, platSeed + 31, 97) > 0.66) {
+        const mCount = 2 + (hash2(cl, platSeed + 37, 103) > 0.55 ? 1 : 0);
+        const mPaletteIdx = Math.floor(hash2(cl, platSeed + 41, 107) * 4);
+        const mAnchorX = Math.max(-w * 0.44, Math.min(w * 0.44, cx + (hash2(cl, platSeed + 43, 113) - 0.5) * 0.55));
+        const mAnchorZ = Math.max(-1.24, Math.min(1.24, cz + sideBias * 0.14));
+        for (let mi = 0; mi < mCount; mi++) {
+          const ang = (mi / mCount) * Math.PI * 2 + hash2(cl * 3 + mi, platSeed, 127);
+          const rad = mi === 0 ? 0.0 : (0.11 + hash2(cl * 3 + mi, platSeed, 131) * 0.10);
+          mushroomSpecs.push({
+            x: Math.max(-w * 0.46, Math.min(w * 0.46, mAnchorX + Math.cos(ang) * rad)),
+            y: h * 0.5 + 0.01,
+            z: Math.max(-1.28, Math.min(1.28, mAnchorZ + Math.sin(ang) * rad)),
+            sc: mi === 0 ? (0.95 + hash2(cl, mi, 137) * 0.35) : (0.58 + hash2(cl, mi, 139) * 0.32),
+            tiltX: (hash2(cl * 3 + mi, platSeed, 149) - 0.5) * 0.24,
+            tiltZ: (hash2(cl * 3 + mi, platSeed, 151) - 0.5) * 0.24,
+            ry: hash2(cl * 3 + mi, platSeed, 157) * Math.PI * 2,
+            colIdx: mPaletteIdx
+          });
+        }
+      }
     }
     if (pebbleSpecs.length > 0) {
       const pebbleIM = new THREE.InstancedMesh(sharedPebbleGeo, sharedPebbleMat, pebbleSpecs.length);
@@ -2223,6 +2257,34 @@ function createPlatformMesh(p, levelH) {
       flowerIM.instanceMatrix.needsUpdate = true;
       if (flowerIM.instanceColor) flowerIM.instanceColor.needsUpdate = true;
       group.add(flowerIM);
+    }
+    if (mushroomSpecs.length > 0) {
+      const mushPalette = [0xdc2626, 0xf59e0b, 0xeab308, 0xa78bfa];
+      const mushStemIM = new THREE.InstancedMesh(sharedMushroomStemGeo, sharedMushroomStemMat, mushroomSpecs.length);
+      const mushCapIM = new THREE.InstancedMesh(sharedMushroomCapGeo, sharedMushroomCapMat, mushroomSpecs.length);
+      const _mCol = new THREE.Color();
+      for (let mi = 0; mi < mushroomSpecs.length; mi++) {
+        const ms = mushroomSpecs[mi];
+        _tmpObj3D.position.set(ms.x, ms.y, ms.z);
+        _tmpObj3D.rotation.set(ms.tiltX, ms.ry, ms.tiltZ);
+        _tmpObj3D.scale.setScalar(ms.sc);
+        _tmpObj3D.updateMatrix();
+        mushStemIM.setMatrixAt(mi, _tmpObj3D.matrix);
+        _tmpObj3D.position.set(
+          ms.x - Math.sin(ms.tiltZ) * 0.145 * ms.sc,
+          ms.y + 0.145 * ms.sc,
+          ms.z + Math.sin(ms.tiltX) * 0.145 * ms.sc
+        );
+        _tmpObj3D.updateMatrix();
+        mushCapIM.setMatrixAt(mi, _tmpObj3D.matrix);
+        _mCol.setHex(mushPalette[ms.colIdx % mushPalette.length]);
+        mushCapIM.setColorAt(mi, _mCol);
+      }
+      mushStemIM.instanceMatrix.needsUpdate = true;
+      mushCapIM.instanceMatrix.needsUpdate = true;
+      if (mushCapIM.instanceColor) mushCapIM.instanceColor.needsUpdate = true;
+      group.add(mushStemIM);
+      group.add(mushCapIM);
     }
     const tuftIM = new THREE.InstancedMesh(sharedGrassCardGeo, sharedGrassCardMat, tuftSpecs.length * 2);
     const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler(), _tc = new THREE.Color();
@@ -3908,6 +3970,16 @@ function syncBackdropMood() {
     dynamicObjects.fgReedsIM.material.color.set(isTwilight ? '#5a6fa3' : (isSunset ? '#c99c7a' : '#ffffff'));
     dynamicObjects.fgReedsIM.material.opacity = isTwilight ? 0.92 : (isSunset ? 0.90 : 0.88);
   }
+  const isSkyward = (typeof currentLevelId !== 'undefined' && currentLevelId === 'stage-08');
+  if (!isTwilight && !isSunset) {
+    skyUniforms.uTopColor.value.set(isSkyward ? '#1d5fa7' : '#2463a8');
+    skyUniforms.uMidColor.value.set(isSkyward ? '#6ec4ea' : '#7cb8e4');
+    skyUniforms.uBotColor.value.set(isSkyward ? '#e6f4fb' : '#dceaf5');
+    skyUniforms.uSunColor.value.set(isSkyward ? '#fff8e1' : '#fff5dc');
+    if (gameScene.fog) gameScene.fog.color.set(isSkyward ? '#d4ebf7' : '#c6dceb');
+  }
+  sharedMushroomCapMat.emissive.set(isTwilight ? '#818cf8' : (isSunset ? '#fb923c' : '#fef08a'));
+  sharedMushroomCapMat.emissiveIntensity = isTwilight ? 0.42 : (isSunset ? 0.14 : 0.04);
 }
 
 function applyNodeGraphParams() {
@@ -3955,12 +4027,13 @@ function applyNodeGraphParams() {
     gameScene.fog.color.set('#e6b898');
     studioScene.fog.color.set('#edd0ba');
   } else {
-    skyUniforms.uTopColor.value.set('#2463a8');
-    skyUniforms.uMidColor.value.set('#7cb8e4');
-    skyUniforms.uBotColor.value.set('#dceaf5');
-    skyUniforms.uSunColor.value.set('#fff5dc');
+    const isSkyward = (typeof currentLevelId !== 'undefined' && currentLevelId === 'stage-08');
+    skyUniforms.uTopColor.value.set(isSkyward ? '#1d5fa7' : '#2463a8');
+    skyUniforms.uMidColor.value.set(isSkyward ? '#6ec4ea' : '#7cb8e4');
+    skyUniforms.uBotColor.value.set(isSkyward ? '#e6f4fb' : '#dceaf5');
+    skyUniforms.uSunColor.value.set(isSkyward ? '#fff8e1' : '#fff5dc');
     for (const sm of skyDomeMaterials) sm.map = SKY_TEX_DAY;
-    gameScene.fog.color.set('#c6dceb');
+    gameScene.fog.color.set(isSkyward ? '#d4ebf7' : '#c6dceb');
     studioScene.fog.color.set('#d6e5f0');
   }
   gameScene.fog.density = 0.002 + shaderState.fog * 0.022;
@@ -3974,9 +4047,12 @@ function applyNodeGraphParams() {
     }
   }
   if (dynamicObjects.sunGlow && dynamicObjects.sunGlow.material) {
+    const isSkyward = (typeof currentLevelId !== 'undefined' && currentLevelId === 'stage-08');
     dynamicObjects.sunGlow.material.color.set(isTwilight ? '#bfdbfe' : (isSunset ? '#ffb36b' : '#fff3c4'));
-    dynamicObjects.sunGlow.material.opacity = isTwilight ? 0.20 : (isSunset ? 0.34 : 0.22);
+    dynamicObjects.sunGlow.material.opacity = isTwilight ? 0.20 : (isSunset ? 0.34 : (isSkyward ? 0.28 : 0.22));
   }
+  sharedMushroomCapMat.emissive.set(isTwilight ? '#818cf8' : (isSunset ? '#fb923c' : '#fef08a'));
+  sharedMushroomCapMat.emissiveIntensity = isTwilight ? 0.42 : (isSunset ? 0.14 : 0.04);
   if (dynamicObjects.pollenPoints && dynamicObjects.pollenPoints.material && dynamicObjects.pollenPoints.material.uniforms) {
     dynamicObjects.pollenPoints.material.uniforms.uColor.value.set(isTwilight ? '#bae6fd' : (isSunset ? '#ffd9a8' : '#fff4be'));
   }
