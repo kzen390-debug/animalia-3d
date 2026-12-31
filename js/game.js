@@ -1054,11 +1054,20 @@ sharedRivalMarkerMat.userData.shared = true;
 const sharedCpHaloGeo = new THREE.TorusGeometry(0.32, 0.022, 6, 20);
 const sharedCpHaloMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72 });
 sharedCpHaloMat.userData.shared = true;
+// v69: Hoisted contact shadow disc geometries & materials (zero per-stage reallocation)
+const sharedAcornShadowGeo = new THREE.PlaneGeometry(1.15, 0.58);
+const sharedHeroShadowGeo = new THREE.PlaneGeometry(1.38, 0.68);
+const sharedRivalShadowGeo = new THREE.PlaneGeometry(1.30, 0.64);
+const sharedAcornShadowMat = new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.36, depthWrite: false });
+const sharedHeroShadowMat = new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.52, depthWrite: false });
+const sharedRivalShadowMat = new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.44, depthWrite: false });
+[sharedAcornShadowMat, sharedHeroShadowMat, sharedRivalShadowMat].forEach((m) => { m.userData.shared = true; });
 [
   sharedBurrowPostGeo, sharedBurrowFinialGeo, sharedBurrowFlagGeo,
   sharedBurrowBuntingGeo, sharedBurrowRopeGeo,
   sharedAcornHaloGeo, sharedAcornInnerHaloGeo, sharedAcornSparkleGeo,
-  sharedRivalMarkerGeo, sharedCpHaloGeo
+  sharedRivalMarkerGeo, sharedCpHaloGeo,
+  sharedAcornShadowGeo, sharedHeroShadowGeo, sharedRivalShadowGeo
 ].forEach((g) => { SHARED_GEOS.add(g); });
 
 // v65: Lazy-cached, dirty-checked HUD DOM helper to eliminate ~480+ per-second getElementById & style thrashing
@@ -3396,23 +3405,40 @@ function loadLevel(levelId) {
     pivot.position.set(toWX(v.x), toWY(v.y, activeLevel.height), 0);
     const vineLen = v.length * SCALE;
 
+    // v69: Lazily hoist vine static geometries & materials once (zero per-stage shader/buffer churn)
+    if (!loadLevel._vineShared) {
+      const mkVM = (o) => { const m = new THREE.MeshStandardMaterial(o); m.userData.shared = true; return m; };
+      const branchGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.95, 8);
+      const brassGeo = new THREE.TorusGeometry(0.16, 0.04, 8, 18);
+      const leafGeo = new THREE.ConeGeometry(0.13, 0.34, 4);
+      const knotGeo = new THREE.SphereGeometry(0.18, 12, 10);
+      const bandGeo = new THREE.TorusGeometry(0.16, 0.045, 8, 16);
+      const tasselGeo = new THREE.ConeGeometry(0.11, 0.28, 7);
+      [branchGeo, brassGeo, leafGeo, knotGeo, bandGeo, tasselGeo].forEach((g) => SHARED_GEOS.add(g));
+      loadLevel._vineShared = {
+        branchGeo, brassGeo, leafGeo, knotGeo, bandGeo, tasselGeo,
+        branchMat: mkVM({ color: '#6d4728', roughness: 0.92 }),
+        brassMat: mkVM({ color: '#d4a13e', metalness: 0.68, roughness: 0.32 }),
+        ropeMat: mkVM({ color: '#3f7d20', roughness: 0.80 }),
+        ropeMatAlt: mkVM({ color: '#5c9c31', roughness: 0.78 }),
+        leafMat: mkVM({ color: '#65a30d', roughness: 0.72, flatShading: true }),
+        knotMat: mkVM({ color: '#9a7040', roughness: 0.86 }),
+        bandMat: mkVM({ color: '#c49658', roughness: 0.82 })
+      };
+    }
+    const VS = loadLevel._vineShared;
+
     // Overhead timber anchor stub + brass eyelet clamp
-    const branchAnchor = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.22, 0.95, 8),
-      new THREE.MeshStandardMaterial({ color: '#6d4728', roughness: 0.92 })
-    );
+    const branchAnchor = new THREE.Mesh(VS.branchGeo, VS.branchMat);
     branchAnchor.rotation.z = Math.PI / 2;
     branchAnchor.position.y = 0.14;
-    const brassRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.16, 0.04, 8, 18),
-      new THREE.MeshStandardMaterial({ color: '#d4a13e', metalness: 0.68, roughness: 0.32 })
-    );
+    const brassRing = new THREE.Mesh(VS.brassGeo, VS.brassMat);
     brassRing.position.y = 0.0;
     pivot.add(branchAnchor, brassRing);
 
     // Twisted 2-strand braided vine rope geometry
-    const ropeMat = new THREE.MeshStandardMaterial({ color: '#3f7d20', roughness: 0.80 });
-    const ropeMatAlt = new THREE.MeshStandardMaterial({ color: '#5c9c31', roughness: 0.78 });
+    const ropeMat = VS.ropeMat;
+    const ropeMatAlt = VS.ropeMatAlt;
     const coreRope = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, vineLen, 10), ropeMat);
     coreRope.position.y = -vineLen / 2;
     pivot.add(coreRope);
@@ -3431,8 +3457,8 @@ function loadLevel(levelId) {
     }
 
     // v32: Instanced spiraled meadow leaves down the vine (1 draw call)
-    const leafGeo = new THREE.ConeGeometry(0.13, 0.34, 4);
-    const leafMat = new THREE.MeshStandardMaterial({ color: '#65a30d', roughness: 0.72, flatShading: true });
+    const leafGeo = VS.leafGeo;
+    const leafMat = VS.leafMat;
     const leafCount = Math.max(4, Math.floor(vineLen / 0.58));
     const vineLeafIM = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
     for (let li = 0; li < leafCount; li++) {
@@ -3448,13 +3474,13 @@ function loadLevel(levelId) {
     pivot.add(vineLeafIM);
 
     // Woven hemp-style braided grip knot + soft tassel at bottom
-    const knotMat = new THREE.MeshStandardMaterial({ color: '#9a7040', roughness: 0.86 });
-    const knotCore = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), knotMat);
+    const knotMat = VS.knotMat;
+    const knotCore = new THREE.Mesh(VS.knotGeo, knotMat);
     knotCore.position.y = -vineLen;
-    const knotBand = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 8, 16), new THREE.MeshStandardMaterial({ color: '#c49658', roughness: 0.82 }));
+    const knotBand = new THREE.Mesh(VS.bandGeo, VS.bandMat);
     knotBand.rotation.x = Math.PI / 2;
     knotBand.position.y = -vineLen + 0.05;
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 7), knotMat);
+    const tassel = new THREE.Mesh(VS.tasselGeo, knotMat);
     tassel.rotation.x = Math.PI;
     tassel.position.y = -vineLen - 0.22;
     pivot.add(knotCore, knotBand, tassel);
@@ -3491,13 +3517,7 @@ function loadLevel(levelId) {
     aLight.position.copy(acorn.position).add(new THREE.Vector3(0, 0.5, 1.1));
     worldGroup.add(aLight);
     dynamicObjects.acornLight = aLight;
-    const aShadMat = new THREE.MeshBasicMaterial({
-      map: PROC_TEX.shadowDisc,
-      transparent: true,
-      opacity: 0.36,
-      depthWrite: false
-    });
-    const aShad = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.58), aShadMat);
+    const aShad = new THREE.Mesh(sharedAcornShadowGeo, sharedAcornShadowMat);
     aShad.rotation.x = -Math.PI / 2;
     aShad.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.025, 0);
     worldGroup.add(aShad);
@@ -3592,13 +3612,8 @@ function loadLevel(levelId) {
   }
 
   // v23: Ground-projected soft contact shadow beneath hero (height-aware scale & fade)
-  const hShadMat = new THREE.MeshBasicMaterial({
-    map: PROC_TEX.shadowDisc,
-    transparent: true,
-    opacity: 0.52,
-    depthWrite: false
-  });
-  const hShad = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.68), hShadMat);
+  sharedHeroShadowMat.opacity = 0.52;
+  const hShad = new THREE.Mesh(sharedHeroShadowGeo, sharedHeroShadowMat);
   hShad.rotation.x = -Math.PI / 2;
   hShad.position.set(toWX(player.x), toWY(player.y, activeLevel.height) + 0.028, 0);
   worldGroup.add(hShad);
@@ -3638,10 +3653,7 @@ function loadLevel(levelId) {
     worldGroup.add(rivalGroup);
 
     // Grounded contact shadow disc beneath AI Rival
-    const rShad = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.30, 0.64),
-      new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.44, depthWrite: false })
-    );
+    const rShad = new THREE.Mesh(sharedRivalShadowGeo, sharedRivalShadowMat);
     rShad.rotation.x = -Math.PI / 2;
     rShad.position.set(toWX(startX), toWY(startY, activeLevel.height) + 0.026, -0.42);
     worldGroup.add(rShad);
@@ -7236,7 +7248,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.68',
+    version: '1.0.69',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
