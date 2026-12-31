@@ -1046,6 +1046,27 @@ const sharedAcornInnerHaloMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, t
 sharedAcornInnerHaloMat.userData.shared = true;
 const sharedAcornSparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 sharedAcornSparkleMat.userData.shared = true;
+// v65: Register all hoisted Burrow Arch, Acorn Beacon & Rival Marker geometries in SHARED_GEOS so disposeObjectTree never disposes them across stage reloads
+const sharedRivalMarkerGeo = new THREE.OctahedronGeometry(0.15, 0);
+const sharedRivalMarkerMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+sharedRivalMarkerMat.userData.shared = true;
+[
+  sharedBurrowPostGeo, sharedBurrowFinialGeo, sharedBurrowFlagGeo,
+  sharedBurrowBuntingGeo, sharedBurrowRopeGeo,
+  sharedAcornHaloGeo, sharedAcornInnerHaloGeo, sharedAcornSparkleGeo,
+  sharedRivalMarkerGeo
+].forEach((g) => { SHARED_GEOS.add(g); });
+
+// v65: Lazy-cached, dirty-checked HUD DOM helper to eliminate ~480+ per-second getElementById & style thrashing
+const HUD_DOM = {
+  _els: {},
+  _state: { rankFirst: null, pPct: '', rPct: '', fPct: '', legTxt: '', jPct: -1, jMax: null },
+  get(id) {
+    let el = this._els[id];
+    if (!el) { el = document.getElementById(id); if (el) this._els[id] = el; }
+    return el;
+  }
+};
 const _cliffM = new THREE.Matrix4(), _cliffP = new THREE.Vector3(), _cliffQ = new THREE.Quaternion(), _cliffS = new THREE.Vector3(), _cliffE = new THREE.Euler(), _cliffC = new THREE.Color();
 // v37: Shared 5-petal stylized wildflower blossom geometry & wind-swayed material
 const sharedFlowerGeo = (() => {
@@ -3582,8 +3603,8 @@ function loadLevel(levelId) {
     const { parts: rParts, joints: rJoints } = rigCharacterSkeleton(rivalGroup, rivalModel);
     attachCharacterPolish(rJoints, rParts, true);
 
-    const markerMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const markerMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), markerMat);
+    const markerMesh = new THREE.Mesh(sharedRivalMarkerGeo, sharedRivalMarkerMat);
+    markerMesh.userData.shared = true;
     markerMesh.position.set(0, 1.78, 0);
     rivalGroup.add(markerMesh);
     const rivalAcorn = cloneScultaModel('acorn', 0.44);
@@ -5035,24 +5056,36 @@ function stepPhysics(dt, time) {
         );
       }
     }
-    const rankPill = document.getElementById('race-rank-pill');
-    const rankNum = document.getElementById('race-rank-num');
-    if (rankPill && rankNum) {
-      rankNum.textContent = isFirst ? '1st' : '2nd';
-      rankPill.classList.toggle('rank-1st', isFirst);
-      rankPill.classList.toggle('rank-2nd', !isFirst);
+    const hs = HUD_DOM._state;
+    if (hs.rankFirst !== isFirst) {
+      hs.rankFirst = isFirst;
+      const rankPill = HUD_DOM.get('race-rank-pill');
+      const rankNum = HUD_DOM.get('race-rank-num');
+      if (rankPill && rankNum) {
+        rankNum.textContent = isFirst ? '1st' : '2nd';
+        rankPill.classList.toggle('rank-1st', isFirst);
+        rankPill.classList.toggle('rank-2nd', !isFirst);
+      }
     }
-    const pDot = document.getElementById('race-dot-player');
-    const rDot = document.getElementById('race-dot-rival');
-    const tFill = document.getElementById('race-track-fill');
-    const legLbl = document.getElementById('race-leg-lbl');
+    const pDot = HUD_DOM.get('race-dot-player');
+    const rDot = HUD_DOM.get('race-dot-rival');
     if (pDot && rDot) {
-      const pTrackPct = Math.max(0, Math.min(100, (pProg <= 1 ? pProg : 2.0 - pProg) * 100));
-      const rTrackPct = Math.max(0, Math.min(100, (rProg <= 1 ? rProg : 2.0 - rProg) * 100));
-      pDot.style.left = pTrackPct.toFixed(1) + '%';
-      rDot.style.left = rTrackPct.toFixed(1) + '%';
-      if (tFill) tFill.style.width = Math.max(0, Math.min(100, (pProg * 0.5) * 100)).toFixed(1) + '%';
-      if (legLbl) legLbl.textContent = player.hasAcorn ? 'Return!' : 'To Acorn';
+      const pStr = Math.max(0, Math.min(100, (pProg <= 1 ? pProg : 2.0 - pProg) * 100)).toFixed(1) + '%';
+      const rStr = Math.max(0, Math.min(100, (rProg <= 1 ? rProg : 2.0 - rProg) * 100)).toFixed(1) + '%';
+      const fStr = Math.max(0, Math.min(100, (pProg * 0.5) * 100)).toFixed(1) + '%';
+      const legTxt = player.hasAcorn ? 'Return!' : 'To Acorn';
+      if (hs.pPct !== pStr) { hs.pPct = pStr; pDot.style.left = pStr; }
+      if (hs.rPct !== rStr) { hs.rPct = rStr; rDot.style.left = rStr; }
+      if (hs.fPct !== fStr) {
+        hs.fPct = fStr;
+        const tFill = HUD_DOM.get('race-track-fill');
+        if (tFill) tFill.style.width = fStr;
+      }
+      if (hs.legTxt !== legTxt) {
+        hs.legTxt = legTxt;
+        const legLbl = HUD_DOM.get('race-leg-lbl');
+        if (legLbl) legLbl.textContent = legTxt;
+      }
     }
   }
 
@@ -6611,13 +6644,18 @@ function animate(now) {
         rv.marker.position.y = 1.78 + Math.sin(t * 4.5) * 0.08;
       }
     }
-    // v54: Update live Jump Hold Power Bar
-    const jFill = document.getElementById('jump-meter-fill');
-    const jMeter = document.getElementById('jump-meter');
-    if (jFill && jMeter) {
-      const pct = Math.round(Math.max(0, Math.min(1, player.jumpMeterVal || 0)) * 100);
-      jFill.style.height = pct + '%';
-      jMeter.classList.toggle('max-charge', pct >= 95);
+    // v65: Dirty-checked Jump Hold Power Bar (zero per-frame getElementById or redundant style writes)
+    const jPct = Math.round(Math.max(0, Math.min(1, player.jumpMeterVal || 0)) * 100);
+    if (HUD_DOM._state.jPct !== jPct) {
+      HUD_DOM._state.jPct = jPct;
+      const jFill = HUD_DOM.get('jump-meter-fill');
+      if (jFill) jFill.style.height = jPct + '%';
+      const jMax = jPct >= 95;
+      if (HUD_DOM._state.jMax !== jMax) {
+        HUD_DOM._state.jMax = jMax;
+        const jMeter = HUD_DOM.get('jump-meter');
+        if (jMeter) jMeter.classList.toggle('max-charge', jMax);
+      }
     }
     if (dynamicObjects.boostRings.length > 0) {
       for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
@@ -7133,7 +7171,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.64',
+    version: '1.0.65',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
