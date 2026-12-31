@@ -809,6 +809,8 @@ const dynamicObjects = {
   fgReeds: [],
   dandelionIM: null,
   dandelions: [],
+  starfieldIM: null,
+  stars: [],
   trampolines: [],
   checkpoints: [],
   movingPlatforms: [],
@@ -1055,7 +1057,14 @@ sharedFarmSoilMat.userData.shared = true;
 const sharedFarmRimGeo = new THREE.TorusGeometry(0.68, 0.09, 8, 20);
 const sharedFarmRimMat = new THREE.MeshStandardMaterial({ color: '#8b5e34', roughness: 0.88 });
 sharedFarmRimMat.userData.shared = true;
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo, sharedCpBaseGeo, sharedCpPostGeo, sharedCpArmGeo, sharedCpBraceGeo, sharedCpChainGeo, sharedCpCapGeo, sharedCpGlassGeo, sharedCpBottomGeo, sharedMarkerOuterGeo, sharedMarkerInnerGeo, sharedMarkerBeaconGeo, sharedFarmSoilGeo, sharedFarmRimGeo]);
+// v50: Shared faceted starlight crystal geometry & additive twinkle material (1-draw-call starfield)
+const sharedStarGeo = new THREE.OctahedronGeometry(0.14, 0);
+const sharedStarMat = new THREE.MeshBasicMaterial({
+  color: '#ffffff', transparent: true, opacity: 0.88,
+  depthWrite: false, blending: THREE.AdditiveBlending, fog: false
+});
+sharedStarMat.userData.shared = true;
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo, sharedCpBaseGeo, sharedCpPostGeo, sharedCpArmGeo, sharedCpBraceGeo, sharedCpChainGeo, sharedCpCapGeo, sharedCpGlassGeo, sharedCpBottomGeo, sharedMarkerOuterGeo, sharedMarkerInnerGeo, sharedMarkerBeaconGeo, sharedFarmSoilGeo, sharedFarmRimGeo, sharedStarGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -1256,6 +1265,8 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.fgReeds = [];
   dynamicObjects.dandelionIM = null;
   dynamicObjects.dandelions = [];
+  dynamicObjects.starfieldIM = null;
+  dynamicObjects.stars = [];
 
   // Shared rolling background meadow elevation: gentle sunlit hills right behind the platforms (y ~ -0.6 to +1.8)
   function sampleHillY(wx, wz) {
@@ -2013,6 +2024,37 @@ function buildMeadowBackdrop(level) {
     dynamicObjects.dandelionIM = dIM;
     dynamicObjects.dandelions = dList;
   }
+  // v50: 1-draw-call Instanced Twinkling Starlight Canopy Constellations (Twilight + Stage 09)
+  {
+    const starCount = isMobileViewport() ? 48 : 76;
+    const starIM = new THREE.InstancedMesh(sharedStarGeo, sharedStarMat, starCount);
+    starIM.frustumCulled = false;
+    const starPalette = [0xfef9c3, 0xbae6fd, 0xddd6fe, 0xffffff];
+    const _sc = new THREE.Color();
+    const starList = [];
+    for (let si = 0; si < starCount; si++) {
+      const sx = -14 + hash2(si, 11, 211) * (worldW + 28);
+      const sy = 6.2 + hash2(si, 17, 223) * 18.5;
+      const sz = -56 - hash2(si, 23, 227) * 12;
+      const baseSc = 0.55 + hash2(si, 29, 229) * 1.15;
+      const phase = hash2(si, 31, 233) * Math.PI * 2;
+      const speed = 1.6 + hash2(si, 37, 239) * 2.4;
+      _tmpObj3D.position.set(sx, sy, sz);
+      _tmpObj3D.rotation.set(0, 0, Math.PI * 0.25);
+      _tmpObj3D.scale.setScalar(baseSc);
+      _tmpObj3D.updateMatrix();
+      starIM.setMatrixAt(si, _tmpObj3D.matrix);
+      _sc.setHex(starPalette[si % starPalette.length]);
+      starIM.setColorAt(si, _sc);
+      starList.push({ x: sx, y: sy, z: sz, baseSc, phase, speed });
+    }
+    starIM.instanceMatrix.needsUpdate = true;
+    if (starIM.instanceColor) starIM.instanceColor.needsUpdate = true;
+    starIM.visible = false;
+    worldGroup.add(starIM);
+    dynamicObjects.starfieldIM = starIM;
+    dynamicObjects.stars = starList;
+  }
   syncBackdropMood();
 }
 
@@ -2640,6 +2682,8 @@ function clearWorld() {
   dynamicObjects.fgReeds = [];
   dynamicObjects.dandelionIM = null;
   dynamicObjects.dandelions = [];
+  dynamicObjects.starfieldIM = null;
+  dynamicObjects.stars = [];
   dustIM = null;
   fxIM = null;
   dustPool = [];
@@ -4103,15 +4147,23 @@ function syncBackdropMood() {
     dynamicObjects.fgReedsIM.material.opacity = isTwilight ? 0.92 : (isSunset ? 0.90 : 0.88);
   }
   const isSkyward = (typeof currentLevelId !== 'undefined' && currentLevelId === 'stage-08');
+  const isStarlight = (typeof currentLevelId !== 'undefined' && currentLevelId === 'stage-09');
   if (!isTwilight && !isSunset) {
-    skyUniforms.uTopColor.value.set(isSkyward ? '#1d5fa7' : '#2463a8');
-    skyUniforms.uMidColor.value.set(isSkyward ? '#6ec4ea' : '#7cb8e4');
-    skyUniforms.uBotColor.value.set(isSkyward ? '#e6f4fb' : '#dceaf5');
-    skyUniforms.uSunColor.value.set(isSkyward ? '#fff8e1' : '#fff5dc');
-    if (gameScene.fog) gameScene.fog.color.set(isSkyward ? '#d4ebf7' : '#c6dceb');
+    skyUniforms.uTopColor.value.set(isStarlight ? '#172554' : (isSkyward ? '#1d5fa7' : '#2463a8'));
+    skyUniforms.uMidColor.value.set(isStarlight ? '#4338ca' : (isSkyward ? '#6ec4ea' : '#7cb8e4'));
+    skyUniforms.uBotColor.value.set(isStarlight ? '#c4b5fd' : (isSkyward ? '#e6f4fb' : '#dceaf5'));
+    skyUniforms.uSunColor.value.set(isStarlight ? '#fef08a' : (isSkyward ? '#fff8e1' : '#fff5dc'));
+    if (gameScene.fog) gameScene.fog.color.set(isStarlight ? '#7077b5' : (isSkyward ? '#d4ebf7' : '#c6dceb'));
   }
-  sharedMushroomCapMat.emissive.set(isTwilight ? '#818cf8' : (isSunset ? '#fb923c' : '#fef08a'));
-  sharedMushroomCapMat.emissiveIntensity = isTwilight ? 0.42 : (isSunset ? 0.14 : 0.04);
+  if (dynamicObjects.starfieldIM) {
+    dynamicObjects.starfieldIM.visible = isTwilight || isStarlight;
+  }
+  if (dynamicObjects.firefliesIM && isStarlight) {
+    const pOn = localStorage.getItem('animalia_particles') !== '0';
+    dynamicObjects.firefliesIM.visible = pOn;
+  }
+  sharedMushroomCapMat.emissive.set((isTwilight || isStarlight) ? '#818cf8' : (isSunset ? '#fb923c' : '#fef08a'));
+  sharedMushroomCapMat.emissiveIntensity = isTwilight ? 0.42 : (isStarlight ? 0.36 : (isSunset ? 0.14 : 0.04));
 }
 
 function applyNodeGraphParams() {
@@ -5236,6 +5288,19 @@ function animate(now) {
         bIM.setMatrixAt(bi, _tmpObj3D.matrix);
       }
       bIM.instanceMatrix.needsUpdate = true;
+    }
+    if (dynamicObjects.starfieldIM && dynamicObjects.starfieldIM.visible && dynamicObjects.stars.length > 0) {
+      const sIM = dynamicObjects.starfieldIM;
+      for (let si = 0; si < dynamicObjects.stars.length; si++) {
+        const st = dynamicObjects.stars[si];
+        const tw = 0.55 + 0.55 * (0.5 + 0.5 * Math.sin(t * st.speed + st.phase));
+        _tmpObj3D.position.set(st.x, st.y, st.z);
+        _tmpObj3D.rotation.set(0, 0, Math.PI * 0.25 + t * 0.25);
+        _tmpObj3D.scale.setScalar(st.baseSc * tw);
+        _tmpObj3D.updateMatrix();
+        sIM.setMatrixAt(si, _tmpObj3D.matrix);
+      }
+      sIM.instanceMatrix.needsUpdate = true;
     }
     if (dynamicObjects.dandelionIM && dynamicObjects.dandelions.length > 0) {
       const dIM = dynamicObjects.dandelionIM;
