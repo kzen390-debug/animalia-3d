@@ -994,6 +994,22 @@ sharedPebbleMat.userData.shared = true;
 const sharedCliffRockGeo = new THREE.DodecahedronGeometry(0.52, 0);
 const sharedCliffRockMat = new THREE.MeshStandardMaterial({ color: '#8a7a68', roughness: 0.96, metalness: 0.02, flatShading: true });
 sharedCliffRockMat.userData.shared = true;
+// v1.0.61: Hoisted shared materials & scratch math objects (cuts duplicate shader programs & GC churn)
+const sharedIceCliffMat = new THREE.MeshStandardMaterial({ color: 0xa5e4ff, flatShading: true, roughness: 0.25, metalness: 0.22 });
+sharedIceCliffMat.userData.shared = true;
+const sharedChocCliffMat = new THREE.MeshStandardMaterial({ color: 0x5c341f, flatShading: true, roughness: 0.85 });
+sharedChocCliffMat.userData.shared = true;
+const sharedRailMat = new THREE.MeshStandardMaterial({ color: 0xb48332, metalness: 0.62, roughness: 0.34 });
+sharedRailMat.userData.shared = true;
+const sharedBurrowPostMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.82 });
+sharedBurrowPostMat.userData.shared = true;
+const sharedBurrowFinialMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.28, metalness: 0.8 });
+sharedBurrowFinialMat.userData.shared = true;
+const sharedBurrowFlagMatL = new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#065f46', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
+sharedBurrowFlagMatL.userData.shared = true;
+const sharedBurrowFlagMatR = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#92400e', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
+sharedBurrowFlagMatR.userData.shared = true;
+const _cliffM = new THREE.Matrix4(), _cliffP = new THREE.Vector3(), _cliffQ = new THREE.Quaternion(), _cliffS = new THREE.Vector3(), _cliffE = new THREE.Euler(), _cliffC = new THREE.Color();
 // v37: Shared 5-petal stylized wildflower blossom geometry & wind-swayed material
 const sharedFlowerGeo = (() => {
   const g = new THREE.BufferGeometry();
@@ -2668,7 +2684,7 @@ function createPlatformMesh(p, levelH) {
       }
       if (p.move) {
         // v37: Underside brass carriage bracket + warm amber guide beacon for moving ferries/lifts
-        const railMat = new THREE.MeshStandardMaterial({ color: 0xb48332, metalness: 0.62, roughness: 0.34 });
+        const railMat = sharedRailMat;
         const carriage = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.12, depth * 0.42), railMat);
         carriage.position.set(0, -h * 0.5 - 0.06, 0);
         group.add(carriage);
@@ -2723,12 +2739,12 @@ function createPlatformMesh(p, levelH) {
       const cliffRows = isDeepGround ? (isMobileViewport() ? 6 : 8) : Math.max(2, Math.min(4, Math.ceil(h / 1.1)));
       const cliffCount = cliffRows * sides.length * 2;
       const cliffMat = (p.kind === 'ice')
-        ? new THREE.MeshStandardMaterial({ color: 0xa5e4ff, flatShading: true, roughness: 0.25, metalness: 0.22 })
+        ? sharedIceCliffMat
         : (p.kind === 'chocolate')
-          ? new THREE.MeshStandardMaterial({ color: 0x5c341f, flatShading: true, roughness: 0.85 })
+          ? sharedChocCliffMat
           : sharedCliffRockMat;
       const cliffIM = new THREE.InstancedMesh(sharedCliffRockGeo, cliffMat, cliffCount);
-      const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(), _ce = new THREE.Euler(), _cc = new THREE.Color();
+      const _cm = _cliffM, _cp = _cliffP, _cq = _cliffQ, _cs = _cliffS, _ce = _cliffE, _cc = _cliffC;
       let ci = 0;
       const cliffTopY = h * 0.5 - capH - 0.25;
       const cliffSpanY = Math.min(visualH - 0.5, isDeepGround ? 9.5 : h);
@@ -3443,10 +3459,10 @@ function loadLevel(levelId) {
     dynamicObjects.burrowLight = bLight;
     // v56: High-craft Meadow Finish-Line Pennant Posts framing the Burrow on race stages
     if (activeLevel.acorn && activeLevel.id !== 'home') {
-      const postMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.82 });
-      const finialMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.28, metalness: 0.8 });
-      const flagMatL = new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#065f46', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
-      const flagMatR = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#92400e', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
+      const postMat = sharedBurrowPostMat;
+      const finialMat = sharedBurrowFinialMat;
+      const flagMatL = sharedBurrowFlagMatL;
+      const flagMatR = sharedBurrowFlagMatR;
       const postGeo = new THREE.CylinderGeometry(0.065, 0.085, 2.35, 8);
       const finialGeo = new THREE.SphereGeometry(0.12, 10, 10);
       const flagGeo = new THREE.PlaneGeometry(0.76, 0.44, 4, 1);
@@ -6982,3 +6998,23 @@ window.onload = async () => {
   else applyResScale(isMobileViewport() ? '1.0' : '1.25');
   setTimeout(applyParticlesVisibility, 200);
 })();
+
+// v1.0.61: Read-only WebGL & level telemetry helper (call window.__animaliaStats() in DevTools)
+window.__animaliaStats = function () {
+  const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
+  return {
+    version: '1.0.61',
+    level: activeLevelId,
+    hero: selectedHeroId,
+    drawCalls: info ? info.render.calls : 0,
+    triangles: info ? info.render.triangles : 0,
+    geometries: info ? info.memory.geometries : 0,
+    textures: info ? info.memory.textures : 0,
+    sharedGeos: SHARED_GEOS.size,
+    vines: dynamicObjects.vines ? dynamicObjects.vines.length : 0,
+    updrafts: dynamicObjects.updrafts ? dynamicObjects.updrafts.length : 0,
+    updraftFans: dynamicObjects.updraftFans ? dynamicObjects.updraftFans.length : 0,
+    coins: dynamicObjects.coins ? dynamicObjects.coins.length : 0,
+    platforms: cachedPlatforms ? cachedPlatforms.length : 0
+  };
+};
