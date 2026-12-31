@@ -143,7 +143,7 @@ const LEVELS = {
       { id: 'chocolate', x: 1320, y: 390, w: 400, h: 150, kind: 'chocolate' },
       { id: 'wood', x: 1720, y: 390, w: 480, h: 150, kind: 'wood' }
     ],
-    vines: [{ x: 320, y: 120, length: 165 }],
+    vines: [{ x: 380, y: 120, length: 180 }],
     acorn: { x: 2020, y: 361 },
     hole: { x: 140, y: 390 },
     checkpoints: [{ x: 1350, y: 390 }],
@@ -210,11 +210,11 @@ const LEVELS = {
     width: 2480, height: 600,
     platforms: [
       { id: 'start-bluff', x: 0, y: 390, w: 460, h: 160, kind: 'grass' },
-      { id: 'ferry-1', x: 640, y: 375, w: 200, h: 38, kind: 'wood', move: { axis: 'x', range: 115, speed: 1.45, phase: 0 } },
+      { id: 'ferry-1', x: 640, y: 375, w: 230, h: 38, kind: 'wood', move: { axis: 'x', range: 115, speed: 1.45, phase: 0 } },
       { id: 'canopy-hub', x: 980, y: 375, w: 320, h: 175, kind: 'grass' },
       { id: 'lift-spring', x: 1300, y: 375, w: 110, h: 175, kind: 'spring' },
       { id: 'sky-lift', x: 1470, y: 270, w: 190, h: 38, kind: 'wood', move: { axis: 'y', range: 78, speed: 1.65, phase: 0.9 } },
-      { id: 'ferry-2', x: 1840, y: 245, w: 185, h: 38, kind: 'wood', move: { axis: 'x', range: 95, speed: 1.6, phase: 2.1 } },
+      { id: 'ferry-2', x: 1840, y: 245, w: 215, h: 38, kind: 'wood', move: { axis: 'x', range: 95, speed: 1.6, phase: 2.1 } },
       { id: 'windmill-peak', x: 2120, y: 245, w: 360, h: 215, kind: 'grass' }
     ],
     vines: [{ x: 1750, y: 80, length: 155 }],
@@ -304,7 +304,7 @@ const LEVELS = {
     ],
     boostRings: [
       { x: 565, y: 355, vx: 520, vy: -390 },
-      { x: 2135, y: 225, vx: 530, vy: -370 }
+      { x: 2135, y: 210, vx: 490, vy: -470 }
     ],
     vines: [],
     spawn: { x: 125, y: 470 },
@@ -316,7 +316,7 @@ const LEVELS = {
       { x: 855, y: 315 }, { x: 1110, y: 315 },
       { x: 1305, y: 340 }, { x: 1305, y: 255 },
       { x: 1935, y: 255 },
-      { x: 2045, y: 248 }, { x: 2200, y: 198 }, { x: 2260, y: 176 },
+      { x: 2045, y: 248 }, { x: 2200, y: 185 }, { x: 2260, y: 160 },
       { x: 2435, y: 155 }
     ],
     jumpTargets: [], farmPlots: []
@@ -721,8 +721,10 @@ function enhanceScultaModel(root, modelId = '') {
   return wrapper;
 }
 
-async function loadAllScultaModels() {
+async function loadAllScultaModels(onProgress) {
   const modelIds = ['acorn', 'bunny', 'burrow', 'cat', 'fox', 'hamster', 'trampoline'];
+  let loadedCount = 0;
+  if (onProgress) onProgress(8, 'Loading 3D Sculta models...');
   await Promise.all(modelIds.map(async (id) => {
     try {
       const resp = await fetch('./assets/models/' + id + '.glb');
@@ -739,6 +741,12 @@ async function loadAllScultaModels() {
       const g = new THREE.Group();
       g.add(fallback);
       loadedTemplates[id] = g;
+    } finally {
+      loadedCount++;
+      if (onProgress) {
+        const pct = Math.round(12 + (loadedCount / modelIds.length) * 70);
+        onProgress(pct, `Loaded 3D model ${loadedCount}/${modelIds.length} (${id})...`);
+      }
     }
   }));
 }
@@ -764,6 +772,7 @@ const toWX = (px) => px * SCALE;
 const toWY = (py, levelH) => (levelH - py) * SCALE;
 
 let appMode = 'play'; // 'play' | 'studio'
+let gameScreen = 'loading'; // 'loading' | 'menu' | 'play'
 let selectedHeroId = 'hamster';
 let studioModelId = 'hamster';
 let currentLevelId = 'tutorial-01';
@@ -1316,6 +1325,7 @@ function smoothDamp(current, target, stateObj, velKey, smoothTime, dt) {
 }
 
 function showToast(msg) {
+  if (gameScreen !== 'play') return;
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('show');
@@ -4186,7 +4196,7 @@ function stepPhysics(dt, time) {
   }
 
   // v52: Vine catch check using live vine angle + true 2D tangential momentum projection
-  if (!player.grounded && dynamicObjects.vineAnchor && player.vy > -220 && player.vineGraceTimer <= 0) {
+  if (!player.grounded && dynamicObjects.vineAnchor && player.vy > -420 && player.vineGraceTimer <= 0) {
     const v = dynamicObjects.vineAnchor;
     const L = Math.max(90, v.length);
     const vAng = v.angle || 0;
@@ -4285,7 +4295,10 @@ function stepPhysics(dt, time) {
         rv.x += rv.ridingPlat.dx;
       }
       const dxGoal = goalTarget.x - rv.x;
-      const dir = Math.abs(dxGoal) > 10 ? Math.sign(dxGoal) : 0;
+      let dir = Math.abs(dxGoal) > 10 ? Math.sign(dxGoal) : 0;
+      if (dir === 0 && goalTarget.y < rv.y - 80) {
+        dir = rv.facing || 1;
+      }
       if (dir !== 0) rv.facing = dir;
       if (rv.jumpCd > 0) rv.jumpCd -= dt;
       if (rv.leadCd > 0) rv.leadCd -= dt;
@@ -4361,8 +4374,23 @@ function stepPhysics(dt, time) {
         }
       }
 
+      const prevRX = rv.x;
       const prevRY = rv.y;
       rv.x = Math.max(24, Math.min(activeLevel.width - 24, rv.x + rv.vx * dt));
+      // Solid X-axis wall push-out so rival bounces cleanly off vertical shafts
+      for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+        const p = cachedPlatforms[pi];
+        if (p.collapsed) continue;
+        if (rv.y - 8 > p.y && rv.y - 42 < p.y + p.h) {
+          if (rv.x + 15 > p.x && prevRX + 15 <= p.x + 8) {
+            rv.x = p.x - 15;
+            rv.vx = Math.min(0, rv.vx);
+          } else if (rv.x - 15 < p.x + p.w && prevRX - 15 >= p.x + p.w - 8) {
+            rv.x = p.x + p.w + 15;
+            rv.vx = Math.max(0, rv.vx);
+          }
+        }
+      }
       rv.y += rv.vy * dt;
       rv.grounded = false;
       rv.ridingPlat = null;
@@ -4389,8 +4417,11 @@ function stepPhysics(dt, time) {
         }
       }
 
-      // Stuck-recovery vaulting so rival stays competitive on vertical/shaft stages
-      if (Math.hypot(rv.x - rv.lastX, rv.y - rv.lastY) < 12) {
+      // Stuck-recovery vaulting with bestY tracking so vertical shaft hops cannot deadlock
+      if (typeof rv.bestY !== 'number') rv.bestY = rv.y;
+      const madeHorizProg = Math.abs(rv.x - rv.lastX) >= 16;
+      const madeClimbProg = goalTarget.y < rv.y - 60 && rv.y < rv.bestY - 28;
+      if (!madeHorizProg && !madeClimbProg) {
         rv.stuckTimer += dt;
         if (rv.stuckTimer > 0.85 && rv.jumpCd <= 0) {
           rv.vy = -660;
@@ -4398,16 +4429,21 @@ function stepPhysics(dt, time) {
           rv.grounded = false;
           rv.jumpCd = 0.55;
         }
-        if (rv.stuckTimer > 2.6) {
-          rv.x = Math.max(40, Math.min(activeLevel.width - 40, rv.x + (dir || 1) * 90));
-          rv.y = Math.max(60, rv.y - 96);
-          rv.vy = -260;
+        if (rv.stuckTimer > 2.4) {
+          const climbBoost = goalTarget.y < rv.y - 60 ? 128 : 96;
+          rv.x = Math.max(40, Math.min(activeLevel.width - 40, rv.x + (dir || 1) * 84));
+          rv.y = Math.max(60, rv.y - climbBoost);
+          rv.vy = -290;
           rv.stuckTimer = 0;
+          rv.lastX = rv.x;
+          rv.lastY = rv.y;
+          rv.bestY = rv.y;
         }
       } else {
         rv.stuckTimer = 0;
         rv.lastX = rv.x;
         rv.lastY = rv.y;
+        if (rv.y < rv.bestY || goalTarget.y >= rv.y - 40) rv.bestY = rv.y;
       }
 
       // Subtle running dust puffs behind rival
@@ -5045,7 +5081,7 @@ bindHoldBtn('pad-roll', () => { performRoll(); }, null);
 
 // Keyboard bindings
 window.addEventListener('keydown', (e) => {
-  if (appMode !== 'play') return;
+  if (appMode !== 'play' || gameScreen !== 'play') return;
   const k = e.key.toLowerCase();
   if (k === 'a' || e.key === 'ArrowLeft') keys.left = true;
   if (k === 'd' || e.key === 'ArrowRight') keys.right = true;
@@ -5136,19 +5172,23 @@ function animate(now) {
   skyUniforms.uTime.value = t;
 
   if (appMode === 'play') {
-    // Fixed-timestep 120Hz simulation with render interpolation (butter-smooth at 60/90/120Hz)
-    physicsAcc += dt;
-    let steps = 0;
-    while (physicsAcc >= FIXED_DT && steps < 6) {
-      player.prevX = player.x;
-      player.prevY = player.y;
-      player.prevRollAngle = player.rollAngle;
-      simTime += FIXED_DT;
-      stepPhysics(FIXED_DT, simTime);
-      physicsAcc -= FIXED_DT;
-      steps++;
+    // Fixed-timestep 120Hz simulation (paused while on Loading or Main Menu screens)
+    if (gameScreen === 'play') {
+      physicsAcc += dt;
+      let steps = 0;
+      while (physicsAcc >= FIXED_DT && steps < 6) {
+        player.prevX = player.x;
+        player.prevY = player.y;
+        player.prevRollAngle = player.rollAngle;
+        simTime += FIXED_DT;
+        stepPhysics(FIXED_DT, simTime);
+        physicsAcc -= FIXED_DT;
+        steps++;
+      }
+      if (steps === 6) physicsAcc = 0;
+    } else {
+      physicsAcc = 0;
     }
-    if (steps === 6) physicsAcc = 0;
     const alpha = Math.max(0, Math.min(1, physicsAcc / FIXED_DT));
     const renderPxX = player.prevX + (player.x - player.prevX) * alpha;
     const renderPxY = player.prevY + (player.y - player.prevY) * alpha;
@@ -6037,18 +6077,21 @@ function animate(now) {
       player.camAnchorY += over * (1 - Math.exp(-6.5 * dt));
     }
 
-    const camTargetX = targetX + player.camLookX + shakeX;
-    const camTargetY = toWY(player.camAnchorY, activeLevel.height) + (isTallMobile ? 2.55 : 2.25) + shakeY;
-    const desiredZ = isTallMobile ? 21.2 : (aspect < 1.15 ? 18.2 : 16.2);
-    const desiredFov = player.rolling > 0 ? 47.4 : (43.6 + vxNorm * 1.8);
+    const isMenuView = gameScreen === 'menu';
+    const menuPanX = isMenuView ? (Math.sin(t * 0.24) * 5.2 + 3.2) : 0;
+    const menuPanY = isMenuView ? (Math.cos(t * 0.18) * 0.45 + 0.55) : 0;
+    const camTargetX = isMenuView ? (targetX + menuPanX) : (targetX + player.camLookX + shakeX);
+    const camTargetY = (toWY(player.camAnchorY, activeLevel.height) + (isTallMobile ? 2.55 : 2.25)) + (isMenuView ? menuPanY : shakeY);
+    const desiredZ = isMenuView ? (isTallMobile ? 22.0 : 17.5) : (isTallMobile ? 21.2 : (aspect < 1.15 ? 18.2 : 16.2));
+    const desiredFov = isMenuView ? 44.0 : (player.rolling > 0 ? 47.4 : (43.6 + vxNorm * 1.8));
     if (Math.abs(gameCamera.fov - desiredFov) > 0.03) {
       gameCamera.fov += (desiredFov - gameCamera.fov) * (1 - Math.exp(-7.5 * dt));
       gameCamera.updateProjectionMatrix();
     }
-    gameCamera.position.x = smoothDamp(gameCamera.position.x, camTargetX, player, 'camVelX', 0.16, dt);
-    gameCamera.position.y = smoothDamp(gameCamera.position.y, camTargetY, player, 'camVelY', 0.22, dt);
-    gameCamera.position.z = smoothDamp(gameCamera.position.z, desiredZ, player, 'camVelZ', 0.22, dt);
-    gameCamera.lookAt(gameCamera.position.x - shakeX * 0.4, gameCamera.position.y - 0.62, 0);
+    gameCamera.position.x = smoothDamp(gameCamera.position.x, camTargetX, player, 'camVelX', isMenuView ? 0.55 : 0.16, dt);
+    gameCamera.position.y = smoothDamp(gameCamera.position.y, camTargetY, player, 'camVelY', isMenuView ? 0.55 : 0.22, dt);
+    gameCamera.position.z = smoothDamp(gameCamera.position.z, desiredZ, player, 'camVelZ', isMenuView ? 0.55 : 0.22, dt);
+    gameCamera.lookAt(gameCamera.position.x - (isMenuView ? 0 : shakeX * 0.4), gameCamera.position.y - 0.62, 0);
 
     // Update projected 3D->2D floating combo popups + HUD timer + dirty-gated quest UI
     updatePopups(dt);
@@ -6078,13 +6121,153 @@ function animate(now) {
 // =========================================================================
 // 12. BOOTSTRAP
 // =========================================================================
+function updateLoadingProgress(pct, statusText) {
+  const bar = document.getElementById('loading-bar-fill');
+  const pctEl = document.getElementById('loading-pct');
+  const stEl = document.getElementById('loading-status');
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (bar) bar.style.width = clamped + '%';
+  if (pctEl) pctEl.textContent = clamped + '%';
+  if (stEl && statusText) stEl.textContent = statusText;
+}
+
+function renderMainMenuStages() {
+  const grid = document.getElementById('mm-stage-grid');
+  const totalEl = document.getElementById('mm-total-stars');
+  const playLbl = document.getElementById('mm-play-label');
+  if (!grid) return;
+  const recs = loadRecords();
+  let totalStars = 0;
+  let maxStars = 0;
+  let hasAnyRecord = false;
+  const starSvgFilled = '<svg viewBox="0 0 24 24" fill="#f59e0b" stroke="#b45309" stroke-width="1.6"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+  const starSvgEmpty = '<svg viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+
+  grid.innerHTML = '';
+  for (let i = 0; i < LEVELS.length; i++) {
+    const lvl = LEVELS[i];
+    const rec = recs[lvl.id];
+    const stars = rec ? (rec.stars || 0) : 0;
+    if (lvl.id !== 'home') {
+      totalStars += stars;
+      maxStars += 3;
+    }
+    if (rec) hasAnyRecord = true;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mm-stage-card' + (lvl.id === currentLevelId ? ' active' : '');
+    btn.dataset.lvl = lvl.id;
+    const starsHtml = lvl.id === 'home'
+      ? '<span class="mm-stage-best">Sandbox</span>'
+      : `<span class="mm-stage-stars">${starSvgFilled.repeat(stars)}${starSvgEmpty.repeat(Math.max(0, 3 - stars))}</span>`;
+    const bestHtml = rec && typeof rec.bestTime === 'number'
+      ? `Best ${formatTime(rec.bestTime)}`
+      : (lvl.id === 'home' ? 'Free Roam & Farm' : 'Not Cleared');
+    btn.innerHTML = `
+      <div class="mm-stage-top">
+        <span class="mm-stage-num">${lvl.name}</span>
+        ${starsHtml}
+      </div>
+      <div class="mm-stage-name">${lvl.theme}</div>
+      <div class="mm-stage-best">${bestHtml}</div>
+    `;
+    btn.addEventListener('click', () => {
+      ensureAudio();
+      startRaceFromMenu(lvl.id);
+    });
+    grid.appendChild(btn);
+  }
+  if (totalEl) totalEl.textContent = `${totalStars} / ${maxStars} Stars`;
+  if (playLbl) playLbl.textContent = hasAnyRecord ? 'Continue Race' : 'Play Race';
+}
+
+function setGameScreen(screen) {
+  gameScreen = screen;
+  document.body.dataset.screen = screen;
+  keys.left = false;
+  keys.right = false;
+  keys.up = false;
+  keys.down = false;
+  if (screen === 'menu') {
+    if (appMode !== 'play') setAppMode('play');
+    const vm = document.getElementById('victory-modal');
+    if (vm) vm.classList.remove('open');
+    renderMainMenuStages();
+    const heroBtns = document.querySelectorAll('#mm-hero-grid .mm-hero-btn');
+    heroBtns.forEach((b) => b.classList.toggle('active', b.dataset.hero === selectedHeroId));
+  }
+}
+
+function startRaceFromMenu(levelId) {
+  const targetId = levelId || currentLevelId || 'tutorial-01';
+  const sel = document.getElementById('level-select');
+  if (sel) sel.value = targetId;
+  loadLevel(targetId);
+  setGameScreen('play');
+  localStorage.setItem('animalia_last_stage', targetId);
+  showToast(`${activeLevel.name}: ${activeLevel.theme}`);
+}
+
+function initMainMenuControls() {
+  const heroBtns = Array.from(document.querySelectorAll('#mm-hero-grid .mm-hero-btn'));
+  heroBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const heroId = btn.dataset.hero;
+      if (!heroId || heroId === selectedHeroId) return;
+      selectedHeroId = heroId;
+      localStorage.setItem('animalia_hero', heroId);
+      heroBtns.forEach((b) => b.classList.toggle('active', b.dataset.hero === heroId));
+      loadLevel(currentLevelId);
+    });
+  });
+
+  const playBtn = document.getElementById('btn-mm-play');
+  if (playBtn) {
+    playBtn.addEventListener('click', () => {
+      ensureAudio();
+      startRaceFromMenu(currentLevelId);
+    });
+  }
+
+  const settingsBtn = document.getElementById('btn-mm-settings');
+  if (settingsBtn) {
+    settingsBtn.addEventListener('click', () => {
+      const openBtn = document.getElementById('btn-game-menu');
+      if (openBtn) openBtn.click();
+    });
+  }
+}
+
 window.onload = async () => {
   handleResize();
-  await loadAllScultaModels();
+  setGameScreen('loading');
+  const savedHero = localStorage.getItem('animalia_hero');
+  if (savedHero && ['hamster', 'fox', 'bunny', 'cat'].includes(savedHero)) {
+    selectedHeroId = savedHero;
+  }
+  const savedStage = localStorage.getItem('animalia_last_stage');
+  const initialStage = (savedStage && LEVELS.some((l) => l.id === savedStage)) ? savedStage : 'tutorial-01';
+
+  await loadAllScultaModels(updateLoadingProgress);
+  updateLoadingProgress(88, 'Building live 3D meadow...');
   buildStudioCardDeck();
   renderContextBar();
-  loadLevel('tutorial-01');
+  initMainMenuControls();
+  loadLevel(initialStage);
+  updateLoadingProgress(96, 'Warming up cel-shaded shaders...');
+  if (!webglContextLost) renderer.render(gameScene, gameCamera);
+  updateLoadingProgress(100, 'Ready to race!');
   requestAnimationFrame(animate);
+
+  setTimeout(() => {
+    const ld = document.getElementById('loading-screen');
+    setGameScreen('menu');
+    if (ld) {
+      ld.classList.add('fade-out');
+      setTimeout(() => { ld.style.display = 'none'; }, 480);
+    }
+  }, 260);
 };
 
 
@@ -6095,6 +6278,7 @@ window.onload = async () => {
   const openBtn = document.getElementById('btn-game-menu');
   const closeBtn = document.getElementById('btn-menu-close');
   const resumeBtn = document.getElementById('btn-menu-resume');
+  const mainMenuBtn = document.getElementById('btn-menu-main');
   const restartBtn = document.getElementById('btn-menu-restart');
   const resValEl = document.getElementById('menu-res-val');
   const resBtns = Array.from(document.querySelectorAll('.menu-seg-btn'));
@@ -6217,6 +6401,11 @@ window.onload = async () => {
     });
   }
 
+  if (mainMenuBtn) mainMenuBtn.addEventListener('click', () => {
+    closeMenu();
+    setGameScreen('menu');
+  });
+
   if (restartBtn) restartBtn.addEventListener('click', () => {
     const r = document.getElementById('btn-restart');
     if (r) r.click();
@@ -6225,8 +6414,9 @@ window.onload = async () => {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (gameScreen === 'loading') return;
       if (modal.classList.contains('open')) closeMenu();
-      else openMenu();
+      else if (gameScreen === 'play') openMenu();
     }
   });
 

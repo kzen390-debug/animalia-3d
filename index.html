@@ -10,7 +10,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <link rel="stylesheet" href="./css/styles.css">
 </head>
-<body>
+<body data-screen="loading">
 <!-- Landscape-Only Orientation Prompt (Portrait Mobile) -->
 <div id="rotate-overlay" class="rotate-overlay" aria-live="polite">
   <div class="rotate-card">
@@ -25,6 +25,99 @@
   <canvas id="game-canvas"></canvas>
   <div id="fx-popup-layer" class="fx-popup-layer" aria-hidden="true"></div>
 </div>
+
+<!-- v57: Animated Loading Screen (Real Sculta GLB + Shader Progress) -->
+<div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+  <div class="loading-card">
+    <div class="loading-mascot" aria-hidden="true">
+      <svg viewBox="0 0 80 80" width="76" height="76">
+        <defs>
+          <linearGradient id="ldGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#fde047"/>
+            <stop offset="100%" stop-color="#f59e0b"/>
+          </linearGradient>
+        </defs>
+        <circle cx="40" cy="40" r="36" fill="rgba(255,255,255,0.14)" stroke="rgba(253,224,71,0.55)" stroke-width="2.5"/>
+        <circle cx="24" cy="25" r="8" fill="#d97706"/>
+        <circle cx="56" cy="25" r="8" fill="#d97706"/>
+        <circle cx="24" cy="25" r="4.5" fill="#fde68a"/>
+        <circle cx="56" cy="25" r="4.5" fill="#fde68a"/>
+        <ellipse cx="40" cy="44" rx="22" ry="19" fill="url(#ldGrad)"/>
+        <ellipse cx="40" cy="50" rx="15" ry="11" fill="#fef3c7"/>
+        <circle cx="32" cy="40" r="3.4" fill="#1e293b"/>
+        <circle cx="48" cy="40" r="3.4" fill="#1e293b"/>
+        <circle cx="33.2" cy="38.8" r="1.2" fill="#ffffff"/>
+        <circle cx="49.2" cy="38.8" r="1.2" fill="#ffffff"/>
+        <ellipse cx="40" cy="46" rx="3.2" ry="2.2" fill="#b45309"/>
+      </svg>
+    </div>
+    <div class="loading-title">Animalia 3D</div>
+    <div class="loading-sub">Meadow Race</div>
+    <div class="loading-bar-track">
+      <div id="loading-bar-fill" class="loading-bar-fill"></div>
+    </div>
+    <div class="loading-meta">
+      <span id="loading-status">Sculpting Meadow World...</span>
+      <span id="loading-pct">0%</span>
+    </div>
+  </div>
+</div>
+
+<!-- v57: Full-Screen Interactive Main Menu over Live 3D Meadow -->
+<section id="main-menu-overlay" class="main-menu-overlay" aria-label="Main Menu">
+  <div class="main-menu-shell">
+    <div class="mm-left-col">
+      <div class="mm-brand">
+        <div class="mm-logo-badge">A</div>
+        <div>
+          <h1 class="mm-title">Animalia 3D</h1>
+          <div class="mm-tagline">Meadow Acorn Racing</div>
+        </div>
+      </div>
+
+      <div class="mm-hero-section">
+        <div class="mm-section-lbl">Choose Your Racer</div>
+        <div id="mm-hero-grid" class="mm-hero-grid">
+          <button type="button" class="mm-hero-btn active" data-hero="hamster">
+            <span class="mm-hero-dot" style="background:#f59e0b"></span>
+            <span class="mm-hero-name">Hamster</span>
+          </button>
+          <button type="button" class="mm-hero-btn" data-hero="fox">
+            <span class="mm-hero-dot" style="background:#ea580c"></span>
+            <span class="mm-hero-name">Fox</span>
+          </button>
+          <button type="button" class="mm-hero-btn" data-hero="bunny">
+            <span class="mm-hero-dot" style="background:#eab308"></span>
+            <span class="mm-hero-name">Bunny</span>
+          </button>
+          <button type="button" class="mm-hero-btn" data-hero="cat">
+            <span class="mm-hero-dot" style="background:#64748b"></span>
+            <span class="mm-hero-name">Cat</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="mm-cta-row">
+        <button id="btn-mm-play" class="mm-play-btn" type="button">
+          <svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor"/></svg>
+          <span id="mm-play-label">Play Race</span>
+        </button>
+        <button id="btn-mm-settings" class="mm-sec-btn" type="button" title="Settings &amp; Developer Tools">
+          <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="mm-right-col">
+      <div class="mm-stages-head">
+        <span class="mm-section-lbl">Select Stage</span>
+        <span id="mm-total-stars" class="mm-stars-pill">0 / 27 Stars</span>
+      </div>
+      <div id="mm-stage-grid" class="mm-stage-grid"></div>
+    </div>
+  </div>
+</section>
 
 <!-- Clean Player Top HUD (Developer Tools tucked inside Menu) -->
 <header class="top-hud">
@@ -87,7 +180,6 @@
   <div id="dpad-cluster" class="control-cluster dpad-cluster">
     <button id="pad-left" class="pad-btn pad-dir" type="button" aria-label="Walk Left"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
     <button id="pad-right" class="pad-btn pad-dir" type="button" aria-label="Walk Right"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
-    <button id="pad-roll" class="pad-btn pad-roll" type="button" title="Roll Dash (Shift)" aria-label="Roll Dash"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg><span>Roll</span></button>
   </div>
 
   <div id="context-bar" class="control-cluster emote-bar"></div>
@@ -97,6 +189,7 @@
       <div class="jump-meter-track"><div id="jump-meter-fill" class="jump-meter-fill"></div></div>
       <span class="jump-meter-lbl">HOLD</span>
     </div>
+    <button id="pad-roll" class="pad-btn pad-roll" type="button" title="Roll Dash (Shift)" aria-label="Roll Dash"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg><span>Roll</span></button>
     <button id="pad-jump" class="pad-btn jump-btn" type="button" aria-label="Jump"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg><span>Jump</span></button>
   </div>
 </div>
@@ -242,13 +335,14 @@
 
     <div class="menu-section menu-update-row">
       <div class="menu-update-info">
-        <span id="menu-version-badge" class="menu-badge">v1.0.56</span>
+        <span id="menu-version-badge" class="menu-badge">v1.0.57</span>
         <span id="menu-update-status" class="menu-update-status">Cloudflare Updater Ready</span>
       </div>
       <button id="btn-menu-check-update" class="menu-update-btn" type="button">Check Updates</button>
     </div>
 
     <div class="menu-footer-row">
+      <button id="btn-menu-main" class="icon-btn menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg> Main Menu</button>
       <button id="btn-menu-restart" class="icon-btn menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Restart</button>
       <button id="btn-menu-resume" class="btn-primary menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg> Resume</button>
     </div>
