@@ -4035,7 +4035,9 @@ function addCamShake(amount) {
   player.camShake = Math.min(0.32, Math.max(player.camShake, amount));
 }
 
+let _lastStepDt = 1 / 60;
 function stepPhysics(dt, time) {
+  _lastStepDt = Math.max(0.008, dt);
   // v58: Pre-race 3-2-1-GO! hold gate
   if (raceCountdown.active) {
     raceCountdown.timer = Math.max(0, raceCountdown.timer - dt);
@@ -4396,6 +4398,7 @@ function stepPhysics(dt, time) {
           player.jumpCutAllowed = false;
           player.vineLaunchTimer = 0.55;
           player.boostTrailTimer = 0.58;
+          player.rollCooldown = 0;
           player.exciteTimer = Math.max(player.exciteTimer || 0, 0.48);
           player.earLagVel -= 3.6;
           triggerSquash(1.22, 1.4);
@@ -5127,6 +5130,11 @@ function executeJumpImpulse() {
     player.rollAngle = 0;
     player.prevRollAngle = 0;
   }
+  // v67: Inherit 55% of horizontal moving-platform velocity for natural ferry leaps
+  if (player.onPlatform && player.onPlatform.dx) {
+    const platVx = Math.max(-240, Math.min(240, player.onPlatform.dx / _lastStepDt));
+    player.vx = Math.max(-440, Math.min(440, player.vx + platVx * 0.55));
+  }
   player.vy = PHYS.jumpVel * 0.84 * jumpMul;
   player.grounded = false;
   player.coyoteTimer = 0;
@@ -5183,10 +5191,16 @@ function performRoll() {
   ensureAudio();
   if (raceCountdown.active) { tryRocketStartBoost(); return; }
   tryRocketStartBoost();
+  if (player.onVine) return;
   if (player.rollCooldown > 0 || player.rolling > 0) {
     player.rollBufferTimer = 0.14;
     return;
   }
+  // v67: Honor held Left/Right thumb direction immediately & scale initial roll impulse with hero + shop speedMul
+  const rollInputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  if (rollInputDir !== 0) player.facing = rollInputDir;
+  const heroSpec = getActiveHeroSpec();
+  const rSpeedMul = (heroSpec.speedMul || 1) * (getShopPerks().speedMul || 1);
   player.rollBufferTimer = 0;
   player.rollDuration = 0.48;
   player.rolling = player.rollDuration;
@@ -5195,9 +5209,10 @@ function performRoll() {
   player.rollAngle = 0;
   player.prevRollAngle = 0;
   player.rollDustTimer = 0.02;
-  player.vx = player.facing * 460;
+  player.vx = player.facing * 460 * rSpeedMul;
   player.squashY = 0.82;
   player.squashXZ = 1.14;
+  triggerHaptic(14);
   SFX.shaman();
   spawnBurst(toWX(player.x - player.facing * 10), toWY(player.y, activeLevel.height) + 0.08, getEquippedTrailColor(), 8, 2.3);
 }
@@ -7193,7 +7208,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.66',
+    version: '1.0.67',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
