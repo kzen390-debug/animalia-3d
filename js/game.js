@@ -3013,7 +3013,7 @@ function loadLevel(levelId) {
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
     usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, usedUpdraft: false, usedBoostRing: false, plantedCount: 0, levelComplete: false,
-    checkpoint: null, checkpointLit: false,
+    checkpoint: null, checkpointLit: false, lastSafeX: null, lastSafeY: null,
     wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
 
@@ -4241,7 +4241,8 @@ function stepPhysics(dt, time) {
   if (keys.up && !player.grounded && !player.onVine && player.jumpCutAllowed && player.vy < 0 && player.jumpHoldTime < player.jumpHoldMax) {
     player.jumpHoldTime = Math.min(player.jumpHoldMax, player.jumpHoldTime + dt);
     const heroSpecJ = getActiveHeroSpec();
-    player.vy -= 940 * (heroSpecJ.jumpMul || 1) * dt;
+    const perksJ = getShopPerks();
+    player.vy -= 940 * (heroSpecJ.jumpMul || 1) * (perksJ.jumpMul || 1) * dt;
     player.jumpMeterVal = player.jumpHoldTime / player.jumpHoldMax;
   } else if (!keys.up || player.grounded || player.vy >= 0) {
     player.jumpMeterVal = Math.max(0, player.jumpMeterVal - dt * 3.8);
@@ -4498,15 +4499,18 @@ function stepPhysics(dt, time) {
     }
   }
 
-  // Consume buffered jump immediately upon landing
+  // Consume buffered jump immediately upon landing or wall contact (v63: buffered wall-kick)
   if (player.jumpBufferTimer > 0 && (player.grounded || player.coyoteTimer > 0)) {
     player.jumpBufferTimer = 0;
     executeJumpImpulse();
+  } else if (player.jumpBufferTimer > 0 && player.wallDir !== 0 && !player.onVine) {
+    player.jumpBufferTimer = 0;
+    performJump();
   }
 
-  // v59: Track last guaranteed-solid platform ledge for fair pit respawn
-  if (player.grounded && player.groundPlat && !player.groundPlat.crumble && !player.groundPlat.collapsed && player.groundPlat.kind !== 'spring') {
-    const gp = player.groundPlat;
+  // v63: Track last guaranteed-solid platform ledge (fixed player.onPlatform reference)
+  if (player.grounded && player.onPlatform && !player.onPlatform.crumble && !player.onPlatform.collapsed && player.onPlatform.kind !== 'spring') {
+    const gp = player.onPlatform;
     const pad = Math.min(34, gp.w * 0.25);
     player.lastSafeX = Math.max(gp.x + pad, Math.min(gp.x + gp.w - pad, player.x));
     player.lastSafeY = gp.y;
@@ -4998,7 +5002,7 @@ function stepPhysics(dt, time) {
 
 function executeJumpImpulse() {
   const heroSpec = getActiveHeroSpec();
-  const jumpMul = heroSpec.jumpMul || 1;
+  const jumpMul = (heroSpec.jumpMul || 1) * (getShopPerks().jumpMul || 1);
   if (player.rolling > 0) {
     player.vx = Math.sign(player.vx || player.facing) * Math.min(420, Math.abs(player.vx) * PHYS.rollJumpCarry);
     player.rolling = 0;
@@ -5023,7 +5027,7 @@ function performJump() {
   if (raceCountdown.active) { tryRocketStartBoost(); return; }
   tryRocketStartBoost();
   const heroSpec = getActiveHeroSpec();
-  const jumpMul = heroSpec.jumpMul || 1;
+  const jumpMul = (heroSpec.jumpMul || 1) * (getShopPerks().jumpMul || 1);
   if (player.grounded || player.coyoteTimer > 0) {
     executeJumpImpulse();
   } else if (player.wallDir !== 0 || player.wallCoyoteTimer > 0) {
@@ -5035,6 +5039,8 @@ function performJump() {
     player.wallCoyoteTimer = 0;
     player.wallCoyoteDir = 0;
     player.jumpCutAllowed = true;
+    player.jumpHoldTime = 0;
+    player.jumpMeterVal = 0.14;
     player.wallJumped = true;
     player.earLagVel += 3.0;
     triggerSquash(1.22, 1.5);
@@ -7055,7 +7061,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.62',
+    version: '1.0.63',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
