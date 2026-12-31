@@ -224,8 +224,21 @@ function attachCharacterPolish(joints, parts, isRival) {
     joints.head.add(ribR);
     joints.rivalRibbonR = ribR;
   } else if (!isRival && joints.head) {
-    // Emerald-gold meadow explorer headband + twin velocity-reactive trailing ribbons for Player Hero
-    const band = new THREE.Mesh(RIG_SHARED.headbandGeo, RIG_SHARED.emeraldMat);
+    // v59: Dynamic Shop-equipped Headband & Twin Ribbons for Player Hero
+    const bandStyle = (typeof getEquippedBandColors === 'function') ? getEquippedBandColors() : { primary: '#16a34a', accent: '#f59e0b' };
+    if (!RIG_SHARED.shopBandMats) RIG_SHARED.shopBandMats = {};
+    const getBandMat = (hex) => {
+      if (!RIG_SHARED.shopBandMats[hex]) {
+        const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.42, metalness: 0.12 });
+        m.userData.shared = true;
+        RIG_SHARED.shopBandMats[hex] = m;
+      }
+      return RIG_SHARED.shopBandMats[hex];
+    };
+    const pMat = getBandMat(bandStyle.primary);
+    const aMat = getBandMat(bandStyle.accent);
+
+    const band = new THREE.Mesh(RIG_SHARED.headbandGeo, pMat);
     band.userData.shared = true;
     band.rotation.x = Math.PI * 0.5 + 0.18;
     band.scale.set(1.02, 1.02, 0.88);
@@ -234,7 +247,7 @@ function attachCharacterPolish(joints, parts, isRival) {
 
     const hRibL = new THREE.Group();
     hRibL.position.set(-0.07, 0.27, -0.21);
-    const hRibLMesh = new THREE.Mesh(RIG_SHARED.ribbonGeo, RIG_SHARED.emeraldMat);
+    const hRibLMesh = new THREE.Mesh(RIG_SHARED.ribbonGeo, pMat);
     hRibLMesh.userData.shared = true;
     hRibLMesh.position.set(0, 0, -0.11);
     hRibL.add(hRibLMesh);
@@ -243,7 +256,7 @@ function attachCharacterPolish(joints, parts, isRival) {
 
     const hRibR = new THREE.Group();
     hRibR.position.set(0.07, 0.27, -0.21);
-    const hRibRMesh = new THREE.Mesh(RIG_SHARED.ribbonGeo, RIG_SHARED.goldMat);
+    const hRibRMesh = new THREE.Mesh(RIG_SHARED.ribbonGeo, aMat);
     hRibRMesh.userData.shared = true;
     hRibRMesh.position.set(0, 0, -0.11);
     hRibR.add(hRibRMesh);

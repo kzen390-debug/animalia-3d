@@ -169,18 +169,31 @@ const LEVELS = {
     farmPlots: []
   },
   'tutorial-04': {
-    id: 'tutorial-04', name: 'Tutorial 04', theme: 'Little Farmer',
-    width: 1400, height: 540, spawn: { x: 420, y: 390 },
+    id: 'tutorial-04', name: 'Tutorial 04', theme: 'Turbo Roll Sprint',
+    width: 1950, height: 560, spawn: { x: 260, y: 400 },
     platforms: [
-      { id: 'ground', x: 0, y: 390, w: 1400, h: 150, kind: 'grass' }
+      { id: 'sprint-start', x: 0, y: 400, w: 680, h: 160, kind: 'grass' },
+      { id: 'mid-deck', x: 820, y: 350, w: 360, h: 210, kind: 'grass' },
+      { id: 'sky-finish', x: 1360, y: 240, w: 590, h: 320, kind: 'grass' }
+    ],
+    updrafts: [
+      { x: 1190, y: 420, w: 155, h: 270, force: 1680 }
+    ],
+    boostRings: [
+      { x: 745, y: 315, vx: 500, vy: -330 }
     ],
     vines: [],
-    acorn: null,
-    hole: { x: 240, y: 390 },
+    acorn: { x: 1760, y: 208 },
+    hole: { x: 140, y: 400 },
+    checkpoints: [{ x: 990, y: 350 }],
+    coins: [
+      { x: 430, y: 362 }, { x: 520, y: 362 }, { x: 610, y: 362 },
+      { x: 910, y: 312 }, { x: 1080, y: 312 },
+      { x: 1265, y: 295 }, { x: 1265, y: 215 },
+      { x: 1520, y: 202 }, { x: 1640, y: 202 }
+    ],
     jumpTargets: [],
-    farmPlots: [
-      { x: 620, y: 390 }, { x: 745, y: 390 }, { x: 870, y: 390 }, { x: 995, y: 390 }, { x: 1120, y: 390 }
-    ]
+    farmPlots: []
   },
   'stage-05': {
     id: 'stage-05', name: 'Stage 05', theme: 'Cliffside Crossing',
@@ -777,7 +790,57 @@ let raceCountdown = { active: false, timer: 0, lastBeat: 0, goWindow: 0, rocketU
 let selectedHeroId = 'hamster';
 let studioModelId = 'hamster';
 let currentLevelId = 'tutorial-01';
-let acornCoins = 0;
+const SHOP_KEY = 'animalia3d_shop_v1';
+const SHOP_CATALOG = [
+  { id: 'band-emerald', cat: 'bands', name: 'Meadow Emerald', desc: 'Classic forest headband & gold ribbons', price: 0, primary: '#16a34a', accent: '#f59e0b' },
+  { id: 'band-gold', cat: 'bands', name: 'Sunset Gold', desc: 'Sunlit amber racer headband & cream tails', price: 40, primary: '#f59e0b', accent: '#fef08a' },
+  { id: 'band-cobalt', cat: 'bands', name: 'Royal Cobalt', desc: 'Aero sky-blue headband & cyan ribbons', price: 65, primary: '#0284c7', accent: '#38bdf8' },
+  { id: 'band-crimson', cat: 'bands', name: 'Crimson Flame', desc: 'Champion red headband & golden trim', price: 90, primary: '#dc2626', accent: '#fbbf24' },
+  { id: 'trail-meadow', cat: 'trails', name: 'Meadow Dust', desc: 'Warm natural meadow sprint puffs', price: 0, color: 0xfde68a, hex: '#fde68a' },
+  { id: 'trail-gold', cat: 'trails', name: 'Golden Sparkles', desc: 'Shimmering golden acorn dash sparkles', price: 50, color: 0xfacc15, hex: '#facc15' },
+  { id: 'trail-cyan', cat: 'trails', name: 'Wind Cyan Streaks', desc: 'High-velocity aero wind-jet mist', price: 75, color: 0x38bdf8, hex: '#38bdf8' },
+  { id: 'trail-star', cat: 'trails', name: 'Starlight Petals', desc: 'Violet-pink twilight bloom sparks', price: 100, color: 0xf472b6, hex: '#f472b6' },
+  { id: 'gear-boots', cat: 'gear', name: 'Sprint Boots', desc: '+6% top running & roll speed on all stages', price: 80, hex: '#22c55e' },
+  { id: 'gear-scarf', cat: 'gear', name: 'Feather Scarf', desc: '+5% jump height & smoother air control', price: 95, hex: '#38bdf8' },
+  { id: 'gear-magnet', cat: 'gear', name: 'Acorn Magnet', desc: '+40% coin pickup radius while racing', price: 110, hex: '#f59e0b' }
+];
+function loadShopState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHOP_KEY) || '{}');
+    const owned = Array.isArray(raw.owned) ? raw.owned : ['band-emerald', 'trail-meadow'];
+    if (!owned.includes('band-emerald')) owned.push('band-emerald');
+    if (!owned.includes('trail-meadow')) owned.push('trail-meadow');
+    return {
+      coins: typeof raw.coins === 'number' ? raw.coins : 0,
+      owned,
+      equippedBand: raw.equippedBand || 'band-emerald',
+      equippedTrail: raw.equippedTrail || 'trail-meadow'
+    };
+  } catch (e) {
+    return { coins: 0, owned: ['band-emerald', 'trail-meadow'], equippedBand: 'band-emerald', equippedTrail: 'trail-meadow' };
+  }
+}
+const shopState = loadShopState();
+let acornCoins = shopState.coins;
+function saveShopState() {
+  shopState.coins = acornCoins;
+  try { localStorage.setItem(SHOP_KEY, JSON.stringify(shopState)); } catch (e) {}
+}
+function getEquippedBandColors() {
+  const it = SHOP_CATALOG.find(x => x.id === shopState.equippedBand) || SHOP_CATALOG[0];
+  return { primary: it.primary || '#16a34a', accent: it.accent || '#f59e0b' };
+}
+function getEquippedTrailColor() {
+  const it = SHOP_CATALOG.find(x => x.id === shopState.equippedTrail);
+  return (it && it.color) ? it.color : 0xfde68a;
+}
+function getShopPerks() {
+  return {
+    speedMul: shopState.owned.includes('gear-boots') ? 1.06 : 1.0,
+    jumpMul: shopState.owned.includes('gear-scarf') ? 1.05 : 1.0,
+    coinRadius: shopState.owned.includes('gear-magnet') ? 62 : 44
+  };
+}
 let shamanMode = false;
 let selectedSpell = 'wood'; // 'wood' | 'ice' | 'spring' | 'crate'
 
@@ -828,6 +891,8 @@ const dynamicObjects = {
   updrafts: [],
   updraftRingsIM: null,
   updraftStreamsIM: null,
+  updraftParticlesIM: null,
+  updraftFans: [],
   rival: null,
   boostRings: [],
   boostRingsIM: null,
@@ -2706,6 +2771,120 @@ function createPlatformMesh(p, levelH) {
     }
   }
 
+  // v59: Realistic biome-matched 3D trees, mossy boulders, lanterns & wildflowers behind non-moving platforms
+  if (!p.move && !p.crumble && p.kind !== 'spring' && w >= 4.0) {
+    if (!createPlatformMesh._scenic) {
+      const trunkGeo = new THREE.CylinderGeometry(0.11, 0.21, 1.45, 7);
+      const flareGeo = new THREE.ConeGeometry(0.28, 0.34, 7);
+      const puffGeo = new THREE.IcosahedronGeometry(0.66, 1);
+      const pineTierGeo = new THREE.ConeGeometry(0.76, 1.15, 7);
+      const rockGeo = new THREE.DodecahedronGeometry(0.32, 0);
+      const postGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.88, 6);
+      const bulbGeo = new THREE.SphereGeometry(0.11, 8, 8);
+      const tuftGeo = new THREE.ConeGeometry(0.16, 0.34, 5);
+      for (const g of [trunkGeo, flareGeo, puffGeo, pineTierGeo, rockGeo, postGeo, bulbGeo, tuftGeo]) SHARED_GEOS.add(g);
+      const mkMat = (opts) => { const m = new THREE.MeshStandardMaterial(opts); m.userData.shared = true; return m; };
+      createPlatformMesh._scenic = {
+        trunkGeo, flareGeo, puffGeo, pineTierGeo, rockGeo, postGeo, bulbGeo, tuftGeo,
+        barkMat: mkMat({ color: '#6b4423', roughness: 0.94 }),
+        darkBarkMat: mkMat({ color: '#4a3222', roughness: 0.95 }),
+        leafLushMat: mkMat({ color: '#2f8540', roughness: 0.82 }),
+        leafSunMat: mkMat({ color: '#5cb84d', roughness: 0.78 }),
+        leafShadeMat: mkMat({ color: '#1e5c2e', roughness: 0.88 }),
+        pineMat: mkMat({ color: '#1f5e4b', roughness: 0.84 }),
+        pineFrostMat: mkMat({ color: '#94c5cc', roughness: 0.72 }),
+        rockMat: mkMat({ color: '#78716c', roughness: 0.92 }),
+        mossRockMat: mkMat({ color: '#576850', roughness: 0.90 }),
+        flowerMat: mkMat({ color: '#facc15', roughness: 0.70 }),
+        flowerPinkMat: mkMat({ color: '#f472b6', roughness: 0.70 }),
+        lanternMat: mkMat({ color: '#fef08a', emissive: '#f59e0b', emissiveIntensity: 1.4, roughness: 0.3 })
+      };
+    }
+    const S = createPlatformMesh._scenic;
+    const lvlId = (typeof currentLevelId === 'string') ? currentLevelId : '';
+    const isAlpine = (lvlId === 'stage-07' || lvlId === 'stage-08' || lvlId === 'stage-09' || p.kind === 'ice');
+    const isNight = (lvlId === 'stage-08' || lvlId === 'stage-09');
+    const topY = h / 2;
+    const treeSlots = Math.max(1, Math.min(5, Math.floor(w / 4.2)));
+    for (let ti = 0; ti < treeSlots; ti++) {
+      const frac = (ti + 0.5) / treeSlots;
+      const jitter = (hash2(p.x + ti * 31, p.y, 41) - 0.5) * Math.min(1.6, w / (treeSlots * 1.8));
+      const tx = -w * 0.44 + frac * (w * 0.88) + jitter;
+      const tz = -1.16 - hash2(p.x, ti * 19, 53) * 0.38;
+      const sc = 0.82 + hash2(ti * 17, p.x, 67) * 0.52;
+      const treeGrp = new THREE.Group();
+      treeGrp.position.set(tx, topY, tz);
+      treeGrp.scale.setScalar(sc);
+
+      const trunk = new THREE.Mesh(S.trunkGeo, isAlpine ? S.darkBarkMat : S.barkMat);
+      trunk.position.y = 0.70;
+      trunk.castShadow = true;
+      treeGrp.add(trunk);
+      const flare = new THREE.Mesh(S.flareGeo, isAlpine ? S.darkBarkMat : S.barkMat);
+      flare.position.y = 0.14;
+      treeGrp.add(flare);
+
+      if (isAlpine) {
+        for (let k = 0; k < 3; k++) {
+          const cone = new THREE.Mesh(S.pineTierGeo, (k === 2 && lvlId === 'stage-07') ? S.pineFrostMat : S.pineMat);
+          cone.position.y = 1.25 + k * 0.62;
+          const ks = 1.08 - k * 0.24;
+          cone.scale.set(ks, 0.95, ks);
+          cone.rotation.y = k * 0.7;
+          treeGrp.add(cone);
+        }
+      } else {
+        const crownSpec = [
+          { x: 0, y: 1.72, z: 0, s: 1.05, m: S.leafLushMat },
+          { x: -0.44, y: 1.48, z: 0.12, s: 0.78, m: S.leafShadeMat },
+          { x: 0.46, y: 1.54, z: -0.08, s: 0.82, m: S.leafLushMat },
+          { x: 0.08, y: 2.08, z: 0.10, s: 0.74, m: S.leafSunMat }
+        ];
+        for (let k = 0; k < crownSpec.length; k++) {
+          const cs = crownSpec[k];
+          const puff = new THREE.Mesh(S.puffGeo, cs.m);
+          puff.position.set(cs.x, cs.y, cs.z);
+          puff.scale.set(cs.s, cs.s * 0.86, cs.s);
+          treeGrp.add(puff);
+        }
+      }
+      group.add(treeGrp);
+      if (dynamicObjects && Array.isArray(dynamicObjects.foliage)) {
+        dynamicObjects.foliage.push({ mesh: treeGrp, phase: hash2(p.x, ti, 91) * Math.PI * 2, baseZ: 0 });
+      }
+    }
+
+    const detailCount = Math.max(2, Math.min(6, Math.floor(w / 2.6)));
+    for (let di = 0; di < detailCount; di++) {
+      const dx = -w * 0.45 + ((di + 0.35) / detailCount) * (w * 0.9);
+      const dz = -0.95 - hash2(di * 13, p.x, 73) * 0.45;
+      const roll = hash2(p.x + di * 29, p.y, 79);
+      if (roll < 0.42) {
+        const rock = new THREE.Mesh(S.rockGeo, isAlpine ? S.rockMat : S.mossRockMat);
+        const rs = 0.65 + hash2(di, p.y, 83) * 0.75;
+        rock.scale.set(rs * 1.2, rs * 0.72, rs);
+        rock.position.set(dx, topY + rs * 0.16, dz);
+        rock.rotation.set(roll * 2, di * 1.1, roll);
+        group.add(rock);
+      } else if (isNight && roll < 0.72) {
+        const post = new THREE.Mesh(S.postGeo, S.darkBarkMat);
+        post.position.set(dx, topY + 0.42, dz);
+        group.add(post);
+        const bulb = new THREE.Mesh(S.bulbGeo, S.lanternMat);
+        bulb.position.set(dx, topY + 0.90, dz);
+        group.add(bulb);
+      } else {
+        const tuft = new THREE.Mesh(S.tuftGeo, S.leafLushMat);
+        tuft.position.set(dx, topY + 0.14, dz);
+        group.add(tuft);
+        const fl = new THREE.Mesh(S.bulbGeo, (di % 2 === 0) ? S.flowerMat : S.flowerPinkMat);
+        fl.scale.setScalar(0.65);
+        fl.position.set(dx + 0.06, topY + 0.28, dz + 0.04);
+        group.add(fl);
+      }
+    }
+  }
+
   group.position.set(toWX(p.x + p.w / 2), toWY(p.y + p.h / 2, levelH), 0);
   return group;
 }
@@ -2745,6 +2924,8 @@ function clearWorld() {
   dynamicObjects.updrafts = [];
   dynamicObjects.updraftRingsIM = null;
   dynamicObjects.updraftStreamsIM = null;
+  dynamicObjects.updraftParticlesIM = null;
+  dynamicObjects.updraftFans = [];
   dynamicObjects.boostRings = [];
   dynamicObjects.boostRingsIM = null;
   dynamicObjects.mistRibbons = [];
@@ -2853,26 +3034,87 @@ function loadLevel(levelId) {
     }
   }
 
-  // v54: Build Swirling Air-Stream Updraft Wind Gusts (10 rising wind ribbons + 3 thin air wisps per vent, zero solid cylinder)
+  // v59: Sculpted 3D Spinning Wind-Fan Turbines + Swirling Air-Streams + 18 Rising Wind Particles per Updraft
   const levelUpdrafts = activeLevel.updrafts || [];
   if (levelUpdrafts.length > 0) {
-    const STREAMS_PER = 10;
+    if (!loadLevel._fanShared) {
+      const ductGeo = new THREE.CylinderGeometry(1.0, 1.08, 0.42, 18, 1, false);
+      const rimGeo = new THREE.TorusGeometry(1.02, 0.09, 10, 24);
+      const hubGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.26, 12);
+      const bladeGeo = new THREE.BoxGeometry(0.82, 0.045, 0.24);
+      const barGeo = new THREE.BoxGeometry(1.96, 0.045, 0.055);
+      const moteGeo = new THREE.OctahedronGeometry(0.085, 0);
+      for (const g of [ductGeo, rimGeo, hubGeo, bladeGeo, barGeo, moteGeo]) SHARED_GEOS.add(g);
+      const mkM = (o) => { const m = new THREE.MeshStandardMaterial(o); m.userData.shared = true; return m; };
+      const moteMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.82, depthWrite: false });
+      moteMat.userData.shared = true;
+      loadLevel._fanShared = {
+        ductGeo, rimGeo, hubGeo, bladeGeo, barGeo, moteGeo, moteMat,
+        ductMat: mkM({ color: '#334155', roughness: 0.48, metalness: 0.62 }),
+        rimMat: mkM({ color: '#64748b', roughness: 0.36, metalness: 0.72 }),
+        hubMat: mkM({ color: '#f59e0b', roughness: 0.32, metalness: 0.68 }),
+        bladeMat: mkM({ color: '#cbd5e1', roughness: 0.35, metalness: 0.58 })
+      };
+    }
+    const FS = loadLevel._fanShared;
+    const STREAMS_PER = 12;
+    const MOTES_PER = 18;
     const updraftStreamsIM = new THREE.InstancedMesh(sharedUpdraftStreamGeo, sharedUpdraftColMat, levelUpdrafts.length * STREAMS_PER);
     const updraftRingsIM = new THREE.InstancedMesh(sharedUpdraftRingGeo, sharedUpdraftRingMat, levelUpdrafts.length * 3);
+    const updraftParticlesIM = new THREE.InstancedMesh(FS.moteGeo, FS.moteMat, levelUpdrafts.length * MOTES_PER);
     updraftStreamsIM.frustumCulled = false;
     updraftRingsIM.frustumCulled = false;
+    updraftParticlesIM.frustumCulled = false;
+
     for (let ui = 0; ui < levelUpdrafts.length; ui++) {
       const ud = levelUpdrafts[ui];
       const uwx = toWX(ud.x + ud.w * 0.5);
       const uwy = toWY(ud.y, activeLevel.height);
       const uwW = ud.w * SCALE;
       const uwH = ud.h * SCALE;
+
+      const fanGrp = new THREE.Group();
+      const fanRadius = Math.max(0.9, uwW * 0.46);
+      fanGrp.position.set(uwx, uwy - 0.16, 0);
+      const duct = new THREE.Mesh(FS.ductGeo, FS.ductMat);
+      duct.scale.set(fanRadius, 1.0, fanRadius * 0.72);
+      fanGrp.add(duct);
+      const rim = new THREE.Mesh(FS.rimGeo, FS.rimMat);
+      rim.rotation.x = Math.PI * 0.5;
+      rim.position.y = 0.21;
+      rim.scale.set(fanRadius, fanRadius * 0.72, 1);
+      fanGrp.add(rim);
+      for (let gi = 0; gi < 2; gi++) {
+        const bar = new THREE.Mesh(FS.barGeo, FS.rimMat);
+        bar.position.y = 0.22;
+        bar.rotation.y = gi * Math.PI * 0.5;
+        bar.scale.set(fanRadius, 1, 1);
+        fanGrp.add(bar);
+      }
+      const rotor = new THREE.Group();
+      rotor.position.y = 0.08;
+      const hub = new THREE.Mesh(FS.hubGeo, FS.hubMat);
+      rotor.add(hub);
+      for (let bi = 0; bi < 4; bi++) {
+        const bWrap = new THREE.Group();
+        bWrap.rotation.y = (bi / 4) * Math.PI * 2;
+        const blade = new THREE.Mesh(FS.bladeGeo, FS.bladeMat);
+        blade.position.set(fanRadius * 0.46, 0, 0);
+        blade.scale.set(fanRadius * 0.92, 1, 1);
+        blade.rotation.x = 0.42;
+        bWrap.add(blade);
+        rotor.add(bWrap);
+      }
+      fanGrp.add(rotor);
+      worldGroup.add(fanGrp);
+      dynamicObjects.updraftFans.push({ group: fanGrp, rotor });
+
       for (let si = 0; si < STREAMS_PER; si++) {
         const ang = (si / STREAMS_PER) * Math.PI * 2;
-        const rad = uwW * (0.18 + (si % 3) * 0.14);
+        const rad = uwW * (0.16 + (si % 3) * 0.13);
         _tmpObj3D.position.set(uwx + Math.cos(ang) * rad, uwy + (si / STREAMS_PER) * uwH, Math.sin(ang) * rad * 0.55);
         _tmpObj3D.rotation.set(0, ang, 0);
-        _tmpObj3D.scale.set(1.0, 0.9 + (si % 3) * 0.25, 1.0);
+        _tmpObj3D.scale.set(1.0, 0.95 + (si % 3) * 0.25, 1.0);
         _tmpObj3D.updateMatrix();
         updraftStreamsIM.setMatrixAt(ui * STREAMS_PER + si, _tmpObj3D.matrix);
       }
@@ -2883,14 +3125,24 @@ function loadLevel(levelId) {
         _tmpObj3D.updateMatrix();
         updraftRingsIM.setMatrixAt(ui * 3 + ri, _tmpObj3D.matrix);
       }
-      dynamicObjects.updrafts.push({ data: ud, uwW, uwH, uwx, uwy, streamsPer: STREAMS_PER });
+      for (let mi = 0; mi < MOTES_PER; mi++) {
+        _tmpObj3D.position.set(uwx, uwy + (mi / MOTES_PER) * uwH, 0);
+        _tmpObj3D.rotation.set(0, mi, 0);
+        _tmpObj3D.scale.setScalar(0.8);
+        _tmpObj3D.updateMatrix();
+        updraftParticlesIM.setMatrixAt(ui * MOTES_PER + mi, _tmpObj3D.matrix);
+      }
+      dynamicObjects.updrafts.push({ data: ud, uwW, uwH, uwx, uwy, streamsPer: STREAMS_PER, motesPer: MOTES_PER });
     }
     updraftStreamsIM.instanceMatrix.needsUpdate = true;
     updraftRingsIM.instanceMatrix.needsUpdate = true;
+    updraftParticlesIM.instanceMatrix.needsUpdate = true;
     worldGroup.add(updraftStreamsIM);
     worldGroup.add(updraftRingsIM);
+    worldGroup.add(updraftParticlesIM);
     dynamicObjects.updraftStreamsIM = updraftStreamsIM;
     dynamicObjects.updraftRingsIM = updraftRingsIM;
+    dynamicObjects.updraftParticlesIM = updraftParticlesIM;
   }
 
   // v53: Build Directional Wind-Jet Booster Gates (slate aero frame + 4 turbine fins + glowing cyan conduit + animated twin forward arrows)
@@ -3392,8 +3644,10 @@ function getLevelTasks() {
   }
   if (currentLevelId === 'tutorial-04') {
     return [
-      { label: `Plant meadow clover plots (${player.plantedCount}/5)`, done: player.plantedCount >= 5 },
-      { label: 'Walk over brown soil plots to sprout crops', done: player.plantedCount >= 1 }
+      { label: 'Dash through the Wind-Jet Boost Gate', done: (player.boostTrailTimer || 0) > 0 || player.usedUpdraft || player.hasAcorn || player.levelComplete },
+      { label: 'Ride the spinning fan updraft to the ridge', done: player.usedUpdraft || player.hasAcorn || player.levelComplete },
+      { label: 'Grab the Golden Acorn on the ridge', done: player.hasAcorn || player.levelComplete },
+      { label: 'Race it back to the Hamster Burrow', done: player.levelComplete }
     ];
   }
   if (currentLevelId === 'stage-05') {
@@ -3447,6 +3701,7 @@ function updateQuestUI() {
   document.getElementById('quest-tag').textContent = activeLevel.name;
   document.getElementById('quest-title').textContent = activeLevel.theme;
   document.getElementById('coin-num').textContent = String(acornCoins);
+  saveShopState();
 
   const list = document.getElementById('task-list');
   list.innerHTML = '';
@@ -3694,8 +3949,9 @@ function stepPhysics(dt, time) {
   }
 
   const heroSpec = getActiveHeroSpec();
-  const speedMul = heroSpec.speedMul || 1;
-  const jumpMul = heroSpec.jumpMul || 1;
+  const _perks = getShopPerks();
+  const speedMul = (heroSpec.speedMul || 1) * _perks.speedMul;
+  const jumpMul = (heroSpec.jumpMul || 1) * _perks.jumpMul;
   if (!player.levelComplete) levelTime += dt;
   if (comboState.timer > 0) {
     comboState.timer = Math.max(0, comboState.timer - dt);
@@ -4225,21 +4481,55 @@ function stepPhysics(dt, time) {
     executeJumpImpulse();
   }
 
-  // Fall safety respawn (uses lit Meadow Lantern Checkpoint when active!)
-  if (player.y > activeLevel.height + 160) {
-    const resp = player.checkpoint || activeLevel.spawn;
+  // v59: Track last guaranteed-solid platform ledge for fair pit respawn
+  if (player.grounded && player.groundPlat && !player.groundPlat.crumble && !player.groundPlat.collapsed && player.groundPlat.kind !== 'spring') {
+    const gp = player.groundPlat;
+    const pad = Math.min(34, gp.w * 0.25);
+    player.lastSafeX = Math.max(gp.x + pad, Math.min(gp.x + gp.w - pad, player.x));
+    player.lastSafeY = gp.y;
+  }
+
+  // v59: Guaranteed-solid pit respawn helper (never spawns over empty holes!)
+  function findSafeRespawnPoint(prefX, prefY) {
+    let best = null;
+    let bestScore = Infinity;
+    for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+      const p = cachedPlatforms[pi];
+      if (p.collapsed || p.crumble || p.kind === 'spring' || p.w < 60) continue;
+      const pad = Math.min(34, p.w * 0.25);
+      const cx = Math.max(p.x + pad, Math.min(p.x + p.w - pad, prefX));
+      const score = Math.abs(cx - prefX) + Math.abs(p.y - prefY) * 0.35;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: cx, y: p.y };
+      }
+    }
+    return best || { x: activeLevel.spawn.x, y: activeLevel.spawn.y };
+  }
+
+  // Fall safety respawn (uses lit checkpoint or last safe solid ledge, never spawns in mid-air!)
+  if (player.y > activeLevel.height + 120) {
+    const rawTarget = player.checkpoint
+      || (typeof player.lastSafeX === 'number' ? { x: player.lastSafeX, y: player.lastSafeY } : activeLevel.spawn);
+    const resp = findSafeRespawnPoint(rawTarget.x, rawTarget.y);
     player.x = resp.x;
-    player.y = resp.y - 6;
+    player.y = resp.y - 2;
     player.prevX = player.x;
     player.prevY = player.y;
     player.vx = 0;
     player.vy = 0;
+    player.rolling = 0;
+    player.rollAngle = 0;
+    player.prevRollAngle = 0;
     player.onVine = null;
+    player.vineGraceTimer = 0.32;
     player.vineLaunchTimer = 0;
+    player.jumpBufferTimer = 0;
+    player.camAnchorY = player.y;
     player.squashY = 0.78;
     player.squashXZ = 1.24;
-    spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.2, 0xfde68a, 10, 2.8, { additive: true, grav: 2.2, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
-    if (player.checkpoint) spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.05, 'RESPAWN', 'combo');
+    spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.2, 0xfde68a, 12, 2.8, { additive: true, grav: 2.2, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
+    spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.05, 'SAFE RESPAWN', 'combo');
   }
 
   // v27: Check Meadow Lantern Checkpoints
@@ -4270,7 +4560,7 @@ function stepPhysics(dt, time) {
     for (let ci = 0; ci < dynamicObjects.coins.length; ci++) {
       const coin = dynamicObjects.coins[ci];
       if (coin.collected) continue;
-      if (Math.hypot(player.x - coin.x, (player.y - 24) - coin.y) < 44) {
+      if (Math.hypot(player.x - coin.x, (player.y - 24) - coin.y) < _perks.coinRadius) {
         coin.collected = true;
         anyCollected = true;
         _tmpObj3D.position.set(coin.wx, coin.wy, 0);
@@ -4580,10 +4870,15 @@ function stepPhysics(dt, time) {
       }
 
       if (rv.y > activeLevel.height + 120) {
-        rv.x = Math.max(40, Math.min(activeLevel.width - 40, player.x - 90));
-        rv.y = Math.max(80, player.y - 40);
+        const rSafe = findSafeRespawnPoint(Math.max(60, player.x - 90), player.y);
+        rv.x = rSafe.x;
+        rv.y = rSafe.y - 2;
         rv.vx = 0; rv.vy = 0;
+        rv.rolling = 0;
         rv.stuckTimer = 0;
+        rv.lastX = rv.x;
+        rv.lastY = rv.y;
+        rv.bestY = rv.y;
       }
       if (!rv.hasAcorn && acornPt && Math.hypot(rv.x - acornPt.x, (rv.y - 24) - acornPt.y) < 58) {
         rv.hasAcorn = true;
@@ -4717,7 +5012,7 @@ function performRoll() {
   player.squashY = 0.82;
   player.squashXZ = 1.14;
   SFX.shaman();
-  spawnBurst(toWX(player.x - player.facing * 10), toWY(player.y, activeLevel.height) + 0.08, 0xfde68a, 7, 2.2);
+  spawnBurst(toWX(player.x - player.facing * 10), toWY(player.y, activeLevel.height) + 0.08, getEquippedTrailColor(), 8, 2.3);
 }
 
 // =========================================================================
@@ -6061,6 +6356,35 @@ function animate(now) {
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
+    // v59: Spin 3D wind-fan rotors & animate rising wind particles
+    if (dynamicObjects.updraftFans && dynamicObjects.updraftFans.length > 0) {
+      for (let fi = 0; fi < dynamicObjects.updraftFans.length; fi++) {
+        dynamicObjects.updraftFans[fi].rotor.rotation.y += dt * 18.0;
+      }
+    }
+    if (dynamicObjects.updraftParticlesIM && dynamicObjects.updrafts.length > 0) {
+      const pIM = dynamicObjects.updraftParticlesIM;
+      for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
+        const uo = dynamicObjects.updrafts[ui];
+        const mCount = uo.motesPer || 18;
+        for (let mi = 0; mi < mCount; mi++) {
+          const frac = (t * (1.25 + (mi % 4) * 0.22) + mi / mCount) % 1.0;
+          const ang = mi * 2.1 + t * 3.6 + frac * 5.2;
+          const rad = uo.uwW * (0.10 + (mi % 5) * 0.085) * (0.75 + frac * 0.45);
+          const sc = Math.sin(frac * Math.PI) * (0.7 + (mi % 3) * 0.35);
+          _tmpObj3D.position.set(
+            uo.uwx + Math.cos(ang) * rad,
+            uo.uwy + 0.18 + frac * uo.uwH,
+            Math.sin(ang) * rad * 0.55
+          );
+          _tmpObj3D.rotation.set(t * 5 + mi, ang, t * 4);
+          _tmpObj3D.scale.set(sc * 0.75, sc * 1.9, sc * 0.75);
+          _tmpObj3D.updateMatrix();
+          pIM.setMatrixAt(ui * mCount + mi, _tmpObj3D.matrix);
+        }
+      }
+      pIM.instanceMatrix.needsUpdate = true;
+    }
     // v56: Animate Golden Acorn Halo & Burrow Finish-Line Pennants
     if (dynamicObjects.acornHalo) {
       dynamicObjects.acornHalo.visible = !player.hasAcorn;
@@ -6297,7 +6621,7 @@ function renderMainMenuStages() {
       : `<span class="mm-stage-stars">${starSvgFilled.repeat(stars)}${starSvgEmpty.repeat(Math.max(0, 3 - stars))}</span>`;
     const bestHtml = rec && typeof rec.bestTime === 'number'
       ? `Best ${formatTime(rec.bestTime)}`
-      : (lvl.id === 'home' ? 'Free Roam & Farm' : 'Not Cleared');
+      : (lvl.id === 'home' ? 'Practice Meadow' : 'Not Cleared');
     btn.innerHTML = `
       <div class="mm-stage-top">
         <span class="mm-stage-num">${lvl.name}</span>
@@ -6371,6 +6695,96 @@ function initMainMenuControls() {
       if (openBtn) openBtn.click();
     });
   }
+
+  // v59: Meadow Shop UI Controller
+  const shopModal = document.getElementById('shop-modal');
+  const shopGrid = document.getElementById('shop-items-grid');
+  const shopBalEl = document.getElementById('shop-coin-balance');
+  const shopTabs = Array.from(document.querySelectorAll('#shop-tabs .shop-tab'));
+  let activeShopCat = 'bands';
+
+  function renderShopItems() {
+    if (!shopGrid) return;
+    if (shopBalEl) shopBalEl.textContent = String(acornCoins);
+    const items = SHOP_CATALOG.filter((it) => it.cat === activeShopCat);
+    shopGrid.innerHTML = '';
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const owned = shopState.owned.includes(it.id);
+      const equipped = (it.cat === 'bands' && shopState.equippedBand === it.id)
+        || (it.cat === 'trails' && shopState.equippedTrail === it.id)
+        || (it.cat === 'gear' && owned);
+      const swatchBg = it.primary ? `linear-gradient(135deg, ${it.primary} 55%, ${it.accent} 100%)` : (it.hex || '#f59e0b');
+      const card = document.createElement('div');
+      card.className = 'shop-item-card' + (equipped ? ' equipped' : '');
+      const btnText = equipped ? (it.cat === 'gear' ? 'Active' : 'Equipped') : (owned ? 'Equip' : `Buy (${it.price} Coins)`);
+      const btnCls = 'shop-buy-btn' + (equipped ? ' equipped' : (owned ? ' owned' : ''));
+      const canAfford = owned || acornCoins >= it.price;
+      card.innerHTML = `
+        <div>
+          <div class="shop-item-top">
+            <span class="shop-swatch" style="background:${swatchBg}"></span>
+            <span class="shop-item-name">${it.name}</span>
+          </div>
+          <div class="shop-item-desc">${it.desc}</div>
+        </div>
+        <button type="button" class="${btnCls}" ${!canAfford && !equipped ? 'disabled' : ''}>${btnText}</button>
+      `;
+      const btn = card.querySelector('button');
+      btn.addEventListener('click', () => {
+        ensureAudio();
+        if (!owned) {
+          if (acornCoins < it.price) return;
+          acornCoins -= it.price;
+          shopState.owned.push(it.id);
+          playTone(587, 0.10, 'triangle', 880, 0.20);
+        } else {
+          playTone(520, 0.08, 'sine', 660, 0.14);
+        }
+        if (it.cat === 'bands') {
+          shopState.equippedBand = it.id;
+          mountPlayerHero();
+        } else if (it.cat === 'trails') {
+          shopState.equippedTrail = it.id;
+        }
+        saveShopState();
+        updateQuestUI();
+        renderShopItems();
+      });
+      shopGrid.appendChild(card);
+    }
+  }
+
+  function openShopModal() {
+    if (!shopModal) return;
+    renderShopItems();
+    shopModal.classList.add('open');
+  }
+  function closeShopModal() {
+    if (shopModal) shopModal.classList.remove('open');
+  }
+
+  shopTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeShopCat = tab.dataset.cat || 'bands';
+      shopTabs.forEach((t) => t.classList.toggle('active', t === tab));
+      renderShopItems();
+    });
+  });
+
+  const mmShopBtn = document.getElementById('btn-mm-shop');
+  const menuShopBtn = document.getElementById('btn-menu-shop');
+  const coinPill = document.getElementById('coin-pill');
+  const closeShopBtn = document.getElementById('btn-shop-close');
+  if (mmShopBtn) mmShopBtn.addEventListener('click', openShopModal);
+  if (menuShopBtn) menuShopBtn.addEventListener('click', () => {
+    const gm = document.getElementById('game-menu-modal');
+    if (gm) gm.classList.remove('open');
+    openShopModal();
+  });
+  if (coinPill) coinPill.addEventListener('click', () => { if (gameScreen === 'play') openShopModal(); });
+  if (closeShopBtn) closeShopBtn.addEventListener('click', closeShopModal);
+  if (shopModal) shopModal.addEventListener('click', (e) => { if (e.target === shopModal) closeShopModal(); });
 }
 
 window.onload = async () => {

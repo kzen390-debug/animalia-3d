@@ -102,6 +102,7 @@
           <svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor"/></svg>
           <span id="mm-play-label">Play Race</span>
         </button>
+        <button id="btn-mm-shop" class="mm-sec-btn mm-shop-btn" type="button" title="Meadow Shop"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg><span>Shop</span></button>
         <button id="btn-mm-settings" class="mm-sec-btn" type="button" title="Settings &amp; Developer Tools">
           <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           <span>Settings</span>
@@ -165,7 +166,7 @@
     <option value="tutorial-01">Tutorial 01 — First Jump</option>
     <option value="tutorial-02">Tutorial 02 — Meadow Discovery</option>
     <option value="tutorial-03">Tutorial 03 — Wall Jump</option>
-    <option value="tutorial-04">Tutorial 04 — Little Farmer</option>
+    <option value="tutorial-04">Tutorial 04 — Turbo Roll Sprint</option>
     <option value="stage-05">Stage 05 — Cliffside Crossing</option>
     <option value="stage-06">Stage 06 — Windmill Canopy</option>
     <option value="stage-07">Stage 07 — Frostbite Spire</option>
@@ -258,6 +259,29 @@
 
 <!-- Toast Notification -->
 <div id="race-countdown" class="race-countdown" aria-live="assertive" aria-hidden="true"><div id="race-cd-num" class="race-cd-num">3</div><div id="race-cd-sub" class="race-cd-sub">GET READY</div></div>
+
+<!-- v59: Meadow Shop Modal (Spend Acorn Coins on Headbands, Trails & Racer Gear) -->
+<div id="shop-modal" class="game-menu-modal" role="dialog" aria-modal="true" aria-label="Meadow Shop">
+  <div class="game-menu-card shop-card">
+    <div class="menu-header">
+      <div class="menu-title-wrap">
+        <div class="menu-title">Meadow Shop</div>
+        <div class="menu-sub">Spend Acorn Coins on Racer Styles, Trails &amp; Gear</div>
+      </div>
+      <div class="shop-head-right">
+        <span class="shop-coins-pill"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#fef3c7" stroke="#d97706" stroke-width="2"/><path d="M12 7c2.4 0 4 1.6 4 4.2 0 2.6-1.8 4.8-4 5.8-2.2-1-4-3.2-4-5.8C8 8.6 9.6 7 12 7Z" fill="#d97706"/></svg><strong id="shop-coin-balance">0</strong></span>
+        <button id="btn-shop-close" class="icon-btn" type="button" aria-label="Close Shop"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+    </div>
+    <div id="shop-tabs" class="shop-tabs">
+      <button type="button" class="shop-tab active" data-cat="bands">Headbands</button>
+      <button type="button" class="shop-tab" data-cat="trails">Sprint Trails</button>
+      <button type="button" class="shop-tab" data-cat="gear">Racer Gear</button>
+    </div>
+    <div id="shop-items-grid" class="shop-items-grid"></div>
+  </div>
+</div>
+
 <div id="toast" class="toast-banner">Welcome to Animalia 3D!</div>
 
 <!-- Real-Game Pause / Settings / Graphics Resolution Modal -->
@@ -336,13 +360,14 @@
 
     <div class="menu-section menu-update-row">
       <div class="menu-update-info">
-        <span id="menu-version-badge" class="menu-badge">v1.0.58</span>
+        <span id="menu-version-badge" class="menu-badge">v1.0.59</span>
         <span id="menu-update-status" class="menu-update-status">Cloudflare Updater Ready</span>
       </div>
       <button id="btn-menu-check-update" class="menu-update-btn" type="button">Check Updates</button>
     </div>
 
     <div class="menu-footer-row">
+      <button id="btn-menu-shop" class="icon-btn menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg> Shop</button>
       <button id="btn-menu-main" class="icon-btn menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg> Main Menu</button>
       <button id="btn-menu-restart" class="icon-btn menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Restart</button>
       <button id="btn-menu-resume" class="btn-primary menu-action-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg> Resume</button>

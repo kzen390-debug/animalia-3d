@@ -2025,3 +2025,120 @@ body[data-screen="menu"] .main-menu-overlay {
   75% { transform: scale(1.0); opacity: 1; }
   100% { transform: scale(0.92); opacity: 0.92; }
 }
+
+/* v59: Meadow Shop Modal & Coin Pill Affordance */
+#coin-pill { cursor: pointer; }
+.mm-shop-btn {
+  background: linear-gradient(135deg, #fef3c7, #fde68a) !important;
+  border-color: rgba(217, 119, 6, 0.35) !important;
+  color: #92400e !important;
+}
+.shop-card {
+  max-width: 520px !important;
+}
+.shop-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shop-coins-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 800;
+}
+.shop-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.shop-tab {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.72);
+  color: #475569;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.shop-tab.active {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
+}
+.shop-items-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+.shop-item-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(15, 23, 42, 0.10);
+  background: rgba(255, 255, 255, 0.86);
+}
+.shop-item-card.equipped {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+.shop-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shop-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(15, 23, 42, 0.15);
+}
+.shop-item-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.15;
+}
+.shop-item-desc {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.25;
+}
+.shop-buy-btn {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: none;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  background: #f59e0b;
+  color: #ffffff;
+}
+.shop-buy-btn.owned {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+.shop-buy-btn.equipped {
+  background: #16a34a;
+  color: #ffffff;
+}
+.shop-buy-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
