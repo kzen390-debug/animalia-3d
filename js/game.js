@@ -219,7 +219,7 @@ const LEVELS = {
     ],
     vines: [{ x: 1750, y: 80, length: 155 }],
     spawn: { x: 140, y: 390 },
-    burrow: { x: 110, y: 390 },
+    hole: { x: 110, y: 390 },
     acorn: { x: 2330, y: 210 },
     checkpoints: [{ x: 1120, y: 375 }],
     coins: [
@@ -246,7 +246,7 @@ const LEVELS = {
     ],
     vines: [{ x: 1690, y: 75, length: 150 }],
     spawn: { x: 130, y: 410 },
-    burrow: { x: 105, y: 410 },
+    hole: { x: 105, y: 410 },
     acorn: { x: 2375, y: 210 },
     checkpoints: [{ x: 1060, y: 385 }],
     coins: [
@@ -276,7 +276,7 @@ const LEVELS = {
     ],
     vines: [],
     spawn: { x: 130, y: 460 },
-    burrow: { x: 105, y: 460 },
+    hole: { x: 105, y: 460 },
     acorn: { x: 2410, y: 150 },
     checkpoints: [{ x: 1310, y: 325 }],
     coins: [
@@ -308,7 +308,7 @@ const LEVELS = {
     ],
     vines: [],
     spawn: { x: 125, y: 470 },
-    burrow: { x: 100, y: 470 },
+    hole: { x: 100, y: 470 },
     acorn: { x: 2565, y: 160 },
     checkpoints: [{ x: 1555, y: 275 }],
     coins: [
@@ -2977,7 +2977,8 @@ function loadLevel(levelId) {
 
   // Mount Sculta Hamster Burrow + cozy lantern point light
   dynamicObjects.burrowLight = null;
-  if (activeLevel.hole) {
+  const levelHole = activeLevel.hole || activeLevel.burrow;
+  if (levelHole) {
     const burrow = cloneScultaModel('burrow', 2.85);
     burrow.traverse((c) => {
       if (c.isMesh && c.material) {
@@ -2989,11 +2990,11 @@ function loadLevel(levelId) {
         }
       }
     });
-    burrow.position.set(toWX(activeLevel.hole.x), toWY(activeLevel.hole.y, activeLevel.height) - 0.05, -0.78);
+    burrow.position.set(toWX(levelHole.x), toWY(levelHole.y, activeLevel.height) - 0.05, -0.78);
     worldGroup.add(burrow);
     dynamicObjects.burrowMesh = burrow;
     const bLight = new THREE.PointLight('#fb923c', 1.85, 11.5, 1.6);
-    bLight.position.set(toWX(activeLevel.hole.x) - 0.35, toWY(activeLevel.hole.y, activeLevel.height) + 1.2, 0.95);
+    bLight.position.set(toWX(levelHole.x) - 0.35, toWY(levelHole.y, activeLevel.height) + 1.2, 0.95);
     worldGroup.add(bLight);
     dynamicObjects.burrowLight = bLight;
   }
@@ -3853,8 +3854,9 @@ function stepPhysics(dt, time) {
   }
 
   // Check Burrow Delivery
-  if (activeLevel.hole && player.hasAcorn && !player.levelComplete) {
-    if (Math.hypot(player.x - activeLevel.hole.x, player.y - activeLevel.hole.y) < 64) {
+  const deliveryHole = activeLevel.hole || activeLevel.burrow;
+  if (deliveryHole && player.hasAcorn && !player.levelComplete) {
+    if (Math.hypot(player.x - deliveryHole.x, player.y - deliveryHole.y) < 64) {
       triggerVictory();
     }
   }
