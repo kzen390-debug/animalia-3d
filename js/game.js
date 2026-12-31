@@ -739,6 +739,8 @@ const dynamicObjects = {
   ridgeMeshes: [],
   fgReedsIM: null,
   fgReeds: [],
+  dandelionIM: null,
+  dandelions: [],
   trampolines: [],
   checkpoints: [],
   movingPlatforms: [],
@@ -905,7 +907,14 @@ const sharedBoltGeo = new THREE.SphereGeometry(0.065, 6, 5);
 const sharedBoltMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.65, roughness: 0.35 });
 sharedBoltMat.userData.shared = true;
 const sharedDripGeo = new THREE.SphereGeometry(0.22, 8, 6);
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo]);
+// v41: Shared faceted glacier crystal/icicle geometry & translucent frost material for ice platforms
+const sharedIceCrystalGeo = new THREE.ConeGeometry(0.11, 0.36, 5);
+const sharedIceCrystalMat = new THREE.MeshStandardMaterial({
+  color: '#e0f2fe', emissive: '#38bdf8', emissiveIntensity: 0.22,
+  roughness: 0.14, metalness: 0.25, transparent: true, opacity: 0.86, flatShading: true
+});
+sharedIceCrystalMat.userData.shared = true;
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -1101,6 +1110,8 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.ridgeMeshes = [];
   dynamicObjects.fgReedsIM = null;
   dynamicObjects.fgReeds = [];
+  dynamicObjects.dandelionIM = null;
+  dynamicObjects.dandelions = [];
 
   // Shared rolling background meadow elevation: gentle sunlit hills right behind the platforms (y ~ -0.6 to +1.8)
   function sampleHillY(wx, wz) {
@@ -1485,29 +1496,36 @@ function buildMeadowBackdrop(level) {
   addInstanced(cardGeo, pineLeafSun, leafBuckets.pineSun, 0.18);
   addInstanced(cardGeo, pineLeafShade, leafBuckets.pineShade, 0.16);
 
-  // v28: Instanced tumbling wind-blown meadow leaves (1 draw call + 1 material, zero per-frame allocations)
-  const leafGeo = new THREE.CircleGeometry(0.09, 5);
-  const leafColors = ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
-  const leafMat = new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
-  const leafCount = isMobileViewport() ? 6 : 14;
+  // v28/v41: Stage-aware instanced wind-blown meadow leaves OR Frostbite alpine snowflakes (1 draw call)
+  const isFrostStage = level.id === 'stage-07';
+  const leafGeo = new THREE.CircleGeometry(isFrostStage ? 0.08 : 0.09, isFrostStage ? 6 : 5);
+  const leafColors = isFrostStage
+    ? ['#ffffff', '#e0f2fe', '#bae6fd', '#f0f9ff']
+    : ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
+  const leafMat = isFrostStage
+    ? new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+    : new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
+  const leafCount = isFrostStage ? (isMobileViewport() ? 18 : 34) : (isMobileViewport() ? 6 : 14);
   const windLeavesIM = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
   const _lc = new THREE.Color();
   for (let i = 0; i < leafCount; i++) {
     const lx = Math.random() * (worldW + 10) - 4;
     const ly = 2 + Math.random() * 11;
     const lz = (Math.random() - 0.5) * 6;
+    const sx = isFrostStage ? 0.88 : 1.4;
+    const sy = isFrostStage ? 0.88 : 0.58;
     _tmpObj3D.position.set(lx, ly, lz);
     _tmpObj3D.rotation.set(0, 0, 0);
-    _tmpObj3D.scale.set(1.4, 0.58, 1);
+    _tmpObj3D.scale.set(sx, sy, 1);
     _tmpObj3D.updateMatrix();
     windLeavesIM.setMatrixAt(i, _tmpObj3D.matrix);
     _lc.set(leafColors[i % leafColors.length]);
     windLeavesIM.setColorAt(i, _lc);
     dynamicObjects.windLeaves.push({
-      x: lx, y: ly, z: lz, rx: 0, rz: 0,
-      vx: 0.55 + Math.random() * 0.55,
-      vy: -(0.18 + Math.random() * 0.25),
-      spin: 1.4 + Math.random() * 2.2,
+      x: lx, y: ly, z: lz, rx: 0, rz: 0, sx, sy,
+      vx: isFrostStage ? (0.28 + Math.random() * 0.35) : (0.55 + Math.random() * 0.55),
+      vy: isFrostStage ? -(0.42 + Math.random() * 0.36) : -(0.18 + Math.random() * 0.25),
+      spin: isFrostStage ? (0.7 + Math.random() * 1.1) : (1.4 + Math.random() * 2.2),
       phase: Math.random() * 6.28
     });
   }
@@ -1826,6 +1844,31 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(fgReedsIM);
   dynamicObjects.fgReedsIM = fgReedsIM;
   dynamicObjects.fgReeds = fgData;
+
+  // v41: Instanced drifting meadow dandelion fluff on warm meadow stages (1 draw call)
+  if (level.id !== 'stage-07') {
+    const dCount = isMobileViewport() ? 10 : 18;
+    const dGeo = new THREE.OctahedronGeometry(0.055, 0);
+    const dMat = new THREE.MeshBasicMaterial({ color: '#fffbeb', transparent: true, opacity: 0.78, depthWrite: false });
+    const dIM = new THREE.InstancedMesh(dGeo, dMat, dCount);
+    const dList = [];
+    for (let i = 0; i < dCount; i++) {
+      const dx = hash2(i, 11, 211) * (worldW + 6) - 2;
+      const dy = 1.4 + hash2(i, 13, 223) * 6.2;
+      const dz = -2.4 + hash2(i, 17, 227) * 3.4;
+      const sc = 0.65 + hash2(i, 19, 229) * 0.65;
+      _tmpObj3D.position.set(dx, dy, dz);
+      _tmpObj3D.rotation.set(0, 0, 0);
+      _tmpObj3D.scale.setScalar(sc);
+      _tmpObj3D.updateMatrix();
+      dIM.setMatrixAt(i, _tmpObj3D.matrix);
+      dList.push({ x: dx, y: dy, z: dz, baseY: dy, sc, vx: 0.22 + hash2(i, 23, 233) * 0.26, phase: hash2(i, 29, 239) * 6.28318 });
+    }
+    dIM.instanceMatrix.needsUpdate = true;
+    worldGroup.add(dIM);
+    dynamicObjects.dandelionIM = dIM;
+    dynamicObjects.dandelions = dList;
+  }
   syncBackdropMood();
 }
 
@@ -2252,6 +2295,23 @@ function createPlatformMesh(p, levelH) {
       }
     }
 
+    // v41: Instanced translucent glacier icicle prisms along front edge of ice platforms (1 draw call)
+    if (p.kind === 'ice') {
+      const icCount = Math.max(3, Math.min(10, Math.round(w / 1.15)));
+      const icIM = new THREE.InstancedMesh(sharedIceCrystalGeo, sharedIceCrystalMat, icCount);
+      for (let ii = 0; ii < icCount; ii++) {
+        const ix = -w * 0.44 + (ii + 0.5) * (w * 0.88 / icCount);
+        const lenSc = 0.68 + hash2(ii, p.x, 53) * 0.92;
+        _tmpObj3D.position.set(ix, h * 0.5 - capH - 0.14 * lenSc, depth * 0.5 + 0.06);
+        _tmpObj3D.rotation.set(Math.PI, hash2(ii, p.y, 59) * Math.PI, (hash2(ii, p.x, 61) - 0.5) * 0.14);
+        _tmpObj3D.scale.set(0.85, lenSc, 0.85);
+        _tmpObj3D.updateMatrix();
+        icIM.setMatrixAt(ii, _tmpObj3D.matrix);
+      }
+      icIM.instanceMatrix.needsUpdate = true;
+      group.add(icIM);
+    }
+
     // Chocolate glossy drip lip along front rim
     if (p.kind === 'chocolate') {
       const dripCount = Math.max(3, Math.min(10, Math.round(w / 1.1)));
@@ -2380,6 +2440,8 @@ function clearWorld() {
   dynamicObjects.ridgeMeshes = [];
   dynamicObjects.fgReedsIM = null;
   dynamicObjects.fgReeds = [];
+  dynamicObjects.dandelionIM = null;
+  dynamicObjects.dandelions = [];
   dustIM = null;
   fxIM = null;
   dustPool = [];
@@ -4779,7 +4841,7 @@ function animate(now) {
         }
         _tmpObj3D.position.set(lf.x, lf.y, lf.z);
         _tmpObj3D.rotation.set(lf.rx, 0, lf.rz);
-        _tmpObj3D.scale.set(1.4, 0.58, 1);
+        _tmpObj3D.scale.set(lf.sx || 1.4, lf.sy || 0.58, 1);
         _tmpObj3D.updateMatrix();
         lIM.setMatrixAt(i, _tmpObj3D.matrix);
       }
@@ -4797,6 +4859,22 @@ function animate(now) {
         rIM.setMatrixAt(i, _tmpObj3D.matrix);
       }
       rIM.instanceMatrix.needsUpdate = true;
+    }
+    if (dynamicObjects.dandelionIM && dynamicObjects.dandelions.length > 0) {
+      const dIM = dynamicObjects.dandelionIM;
+      const maxDX = activeLevel.width * SCALE + 5;
+      for (let i = 0; i < dynamicObjects.dandelions.length; i++) {
+        const dn = dynamicObjects.dandelions[i];
+        dn.x += dt * dn.vx;
+        if (dn.x > maxDX) dn.x = -3;
+        const bobY = dn.baseY + Math.sin(t * 1.15 + dn.phase) * 0.34 + Math.cos(t * 0.65 + dn.phase * 1.7) * 0.16;
+        _tmpObj3D.position.set(dn.x, bobY, dn.z);
+        _tmpObj3D.rotation.set(t * 0.45 + dn.phase, t * 0.6 + dn.phase, 0);
+        _tmpObj3D.scale.setScalar(dn.sc);
+        _tmpObj3D.updateMatrix();
+        dIM.setMatrixAt(i, _tmpObj3D.matrix);
+      }
+      dIM.instanceMatrix.needsUpdate = true;
     }
 
     // v21 Smooth cinema camera with directional look-ahead, tall-mobile vertical deadzone & dual-axis micro-shake
