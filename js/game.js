@@ -3213,11 +3213,17 @@ function loadLevel(levelId) {
       x: startX, y: startY, vx: 0, vy: 0,
       facing: 1, grounded: true,
       hasAcorn: false, finished: false,
-      runPhase: 0, jumpCd: 0
+      runPhase: 0, jumpCd: 0,
+      stuckTimer: 0, lastX: startX, lastY: startY,
+      wasFirst: true, leadCd: 1.5, dustTimer: 0, ridingPlat: null
     };
     if (rankPill) rankPill.style.display = '';
-  } else if (rankPill) {
-    rankPill.style.display = 'none';
+    const raceBar = document.getElementById('race-progress-bar');
+    if (raceBar) raceBar.style.display = '';
+  } else {
+    if (rankPill) rankPill.style.display = 'none';
+    const raceBar = document.getElementById('race-progress-bar');
+    if (raceBar) raceBar.style.display = 'none';
   }
 
   // Mount Sculta Player Hero & snap camera immediately to spawn
@@ -3429,7 +3435,10 @@ function triggerEmote(emoteIdOrLabel, optLabel) {
 function triggerVictory() {
   if (player.levelComplete) return;
   player.levelComplete = true;
-  acornCoins += 25;
+  const hasRival = !!dynamicObjects.rival;
+  const beatRival = hasRival && !dynamicObjects.rival.finished;
+  const rewardCoins = beatRival ? 50 : 25;
+  acornCoins += rewardCoins;
   SFX.win();
   updateQuestUI();
 
@@ -3457,8 +3466,13 @@ function triggerVictory() {
   if (vcEl) vcEl.textContent = `x${comboState.maxCount}`;
   if (pbEl) pbEl.classList.toggle('hidden', !rec.isNewBest);
 
-  document.getElementById('victory-title').textContent = `${activeLevel.name} Complete!`;
-  document.getElementById('victory-body').textContent = `You earned +25 Acorn Coins! Ready for ${nextLvl.name}: ${nextLvl.theme}?`;
+  const placeTag = hasRival ? (beatRival ? ' — 1st Place!' : ' — 2nd Place') : '';
+  document.getElementById('victory-title').textContent = `${activeLevel.name}${placeTag}`;
+  document.getElementById('victory-body').textContent = hasRival
+    ? (beatRival
+        ? `1st Place Victory! You beat the rival and earned +${rewardCoins} Acorn Coins (+25 Race Bonus)! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
+        : `2nd Place Finish — the rival reached the burrow first (+${rewardCoins} Acorn Coins). Ready for ${nextLvl.name}: ${nextLvl.theme}?`)
+    : `You earned +${rewardCoins} Acorn Coins! Ready for ${nextLvl.name}: ${nextLvl.theme}?`;
   document.getElementById('btn-next-level').textContent = `Next: ${nextLvl.theme}`;
   document.getElementById('btn-next-level').dataset.next = nextId;
   document.getElementById('victory-modal').classList.add('show');
@@ -4187,37 +4201,45 @@ function stepPhysics(dt, time) {
 
   // Check Burrow Delivery
   const deliveryHole = activeLevel.hole || activeLevel.burrow;
-  // v54: AI Rival Racer NPC physics & smart platformer pathing
+  // v55: AI Rival Racer NPC physics, 2D progress, moving-platform carry, vaulting & live race track bar
   if (dynamicObjects.rival && !player.levelComplete) {
     const rv = dynamicObjects.rival;
-    const goalTarget = rv.hasAcorn ? deliveryHole : activeLevel.acorn;
+    const acornPt = activeLevel.acorn;
+    const holePt = deliveryHole || activeLevel.spawn;
+    const goalTarget = rv.hasAcorn ? holePt : acornPt;
+    const leg1Dist = Math.max(180, acornPt ? Math.hypot(acornPt.x - activeLevel.spawn.x, acornPt.y - activeLevel.spawn.y) : 1000);
+    const leg2Dist = Math.max(180, acornPt && holePt ? Math.hypot(holePt.x - acornPt.x, holePt.y - acornPt.y) : leg1Dist);
+    const pProg = player.hasAcorn
+      ? 1.0 + Math.max(0, Math.min(1, 1.0 - Math.hypot(player.x - holePt.x, player.y - holePt.y) / leg2Dist))
+      : Math.max(0, Math.min(1, 1.0 - (acornPt ? Math.hypot(player.x - acornPt.x, player.y - acornPt.y) / leg1Dist : 0)));
+    const rProg = rv.finished ? 2.0 : (rv.hasAcorn
+      ? 1.0 + Math.max(0, Math.min(1, 1.0 - Math.hypot(rv.x - holePt.x, rv.y - holePt.y) / leg2Dist))
+      : Math.max(0, Math.min(1, 1.0 - (acornPt ? Math.hypot(rv.x - acornPt.x, rv.y - acornPt.y) / leg1Dist : 0))));
+
     if (goalTarget && !rv.finished) {
+      if (rv.grounded && rv.ridingPlat && rv.ridingPlat.dx) {
+        rv.x += rv.ridingPlat.dx;
+      }
       const dxGoal = goalTarget.x - rv.x;
       const dir = Math.abs(dxGoal) > 10 ? Math.sign(dxGoal) : 0;
       if (dir !== 0) rv.facing = dir;
-      const totalDist = Math.max(200, Math.abs((activeLevel.acorn ? activeLevel.acorn.x : 1000) - activeLevel.spawn.x));
-      const pProg = player.hasAcorn
-        ? 1.0 + Math.max(0, 1.0 - Math.abs(player.x - (deliveryHole ? deliveryHole.x : 100)) / totalDist)
-        : Math.max(0, 1.0 - Math.abs(player.x - (activeLevel.acorn ? activeLevel.acorn.x : 1000)) / totalDist);
-      const rProg = rv.hasAcorn
-        ? 1.0 + Math.max(0, 1.0 - Math.abs(rv.x - (deliveryHole ? deliveryHole.x : 100)) / totalDist)
-        : Math.max(0, 1.0 - Math.abs(rv.x - (activeLevel.acorn ? activeLevel.acorn.x : 1000)) / totalDist);
-      const rubber = Math.max(0.76, Math.min(1.16, 0.90 + (pProg - rProg) * 0.42));
-      const targetSpd = dir * 245 * rubber;
+      const rubber = Math.max(0.76, Math.min(1.18, 0.91 + (pProg - rProg) * 0.44));
+      const targetSpd = dir * 248 * rubber;
       rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * 8.5);
       rv.vy = Math.min(780, rv.vy + 1520 * dt);
       if (rv.jumpCd > 0) rv.jumpCd -= dt;
+      if (rv.leadCd > 0) rv.leadCd -= dt;
 
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
         const ud = dynamicObjects.updrafts[ui].data;
         if (rv.x >= ud.x - 8 && rv.x <= ud.x + ud.w + 8 && rv.y <= ud.y + 24 && rv.y >= ud.y - ud.h) {
-          rv.vy = Math.max(-440, rv.vy - (ud.force + 320) * dt);
+          rv.vy = Math.max(-450, rv.vy - (ud.force + 340) * dt);
           rv.grounded = false;
         }
       }
       for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
         const br = dynamicObjects.boostRings[bi].data;
-        if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 42) {
+        if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 38) {
           rv.vx = br.vx * 0.92;
           rv.vy = br.vy * 0.92;
           rv.grounded = false;
@@ -4234,11 +4256,11 @@ function stepPhysics(dt, time) {
           if (probeX >= p.x && probeX <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundAhead = true;
           if (probeX >= p.x - 6 && probeX <= p.x + p.w + 6 && p.y < rv.y - 16 && p.y + p.h > rv.y - 44) wallAhead = true;
         }
-        const needClimb = (goalTarget.y < rv.y - 48 && Math.abs(dxGoal) < 220);
+        const needClimb = (goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 260);
         if (!groundAhead || wallAhead || needClimb) {
-          rv.vy = -595;
+          rv.vy = needClimb ? -635 : -595;
           rv.grounded = false;
-          rv.jumpCd = 0.42;
+          rv.jumpCd = 0.40;
         }
       }
 
@@ -4246,46 +4268,109 @@ function stepPhysics(dt, time) {
       rv.x = Math.max(24, Math.min(activeLevel.width - 24, rv.x + rv.vx * dt));
       rv.y += rv.vy * dt;
       rv.grounded = false;
+      rv.ridingPlat = null;
+      let bestFloor = null;
       for (let pi = 0; pi < cachedPlatforms.length; pi++) {
         const p = cachedPlatforms[pi];
         if (p.collapsed) continue;
         if (rv.x + 15 > p.x && rv.x - 15 < p.x + p.w) {
-          if (rv.vy >= 0 && prevRY <= p.y + 18 && rv.y >= p.y - 0.5) {
-            rv.y = p.y;
-            if (p.kind === 'spring' && Math.abs(rv.x - (p.x + p.w * 0.5)) <= 28) {
-              rv.vy = -760;
-              rv.grounded = false;
-            } else {
-              rv.vy = 0;
-              rv.grounded = true;
-            }
-            break;
+          const prevPlatY = p.y - (p.dy || 0);
+          if (rv.vy >= 0 && prevRY <= prevPlatY + 18 && rv.y >= p.y - 0.5) {
+            if (!bestFloor || p.y < bestFloor.y) bestFloor = p;
           }
         }
       }
+      if (bestFloor) {
+        rv.y = bestFloor.y;
+        if (bestFloor.kind === 'spring' && Math.abs(rv.x - (bestFloor.x + bestFloor.w * 0.5)) <= 26) {
+          rv.vy = -760;
+          rv.grounded = false;
+        } else {
+          rv.vy = 0;
+          rv.grounded = true;
+          rv.ridingPlat = bestFloor;
+        }
+      }
+
+      // Stuck-recovery vaulting so rival stays competitive on vertical/shaft stages
+      if (Math.hypot(rv.x - rv.lastX, rv.y - rv.lastY) < 12) {
+        rv.stuckTimer += dt;
+        if (rv.stuckTimer > 0.85 && rv.jumpCd <= 0) {
+          rv.vy = -660;
+          rv.vx = (dir || rv.facing || 1) * 260;
+          rv.grounded = false;
+          rv.jumpCd = 0.55;
+        }
+        if (rv.stuckTimer > 2.6) {
+          rv.x = Math.max(40, Math.min(activeLevel.width - 40, rv.x + (dir || 1) * 90));
+          rv.y = Math.max(60, rv.y - 96);
+          rv.vy = -260;
+          rv.stuckTimer = 0;
+        }
+      } else {
+        rv.stuckTimer = 0;
+        rv.lastX = rv.x;
+        rv.lastY = rv.y;
+      }
+
+      // Subtle running dust puffs behind rival
+      if (rv.grounded && Math.abs(rv.vx) > 95) {
+        rv.dustTimer += dt;
+        if (rv.dustTimer >= 0.24) {
+          rv.dustTimer = 0;
+          spawnBurst(toWX(rv.x - rv.facing * 12), toWY(rv.y, activeLevel.height) + 0.05, 0xfef3c7, 2, 0.9, { grav: 2.2, scale0: 0.45, scaleEnd: 0.04, life: 0.26 });
+        }
+      }
+
       if (rv.y > activeLevel.height + 120) {
         rv.x = Math.max(40, Math.min(activeLevel.width - 40, player.x - 90));
         rv.y = Math.max(80, player.y - 40);
         rv.vx = 0; rv.vy = 0;
+        rv.stuckTimer = 0;
       }
-      if (!rv.hasAcorn && activeLevel.acorn && Math.hypot(rv.x - activeLevel.acorn.x, (rv.y - 24) - activeLevel.acorn.y) < 58) {
+      if (!rv.hasAcorn && acornPt && Math.hypot(rv.x - acornPt.x, (rv.y - 24) - acornPt.y) < 58) {
         rv.hasAcorn = true;
         if (rv.acornMesh) rv.acornMesh.visible = true;
         spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, 'RIVAL GOT ACORN!', 'combo');
-      } else if (rv.hasAcorn && deliveryHole && Math.hypot(rv.x - deliveryHole.x, rv.y - deliveryHole.y) < 64) {
+      } else if (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 64) {
         rv.finished = true;
         rv.vx = 0;
         spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, 'RIVAL FINISHED!', 'spring');
       }
+    }
 
-      const rankPill = document.getElementById('race-rank-pill');
-      const rankNum = document.getElementById('race-rank-num');
-      if (rankPill && rankNum) {
-        const isFirst = !rv.finished && (pProg >= rProg);
-        rankNum.textContent = isFirst ? '1st' : '2nd';
-        rankPill.classList.toggle('rank-1st', isFirst);
-        rankPill.classList.toggle('rank-2nd', !isFirst);
+    // Update 1st/2nd rank pill, overtake popups & live race mini-track bar
+    const isFirst = !rv.finished && (pProg >= rProg);
+    if (isFirst !== rv.wasFirst) {
+      rv.wasFirst = isFirst;
+      if (rv.leadCd <= 0) {
+        rv.leadCd = 2.4;
+        spawnPopup(
+          toWX(player.x),
+          toWY(player.y, activeLevel.height) + 1.45,
+          isFirst ? 'OVERTAKE! 1ST!' : 'RIVAL IN 1ST!',
+          isFirst ? 'combo' : 'spring'
+        );
       }
+    }
+    const rankPill = document.getElementById('race-rank-pill');
+    const rankNum = document.getElementById('race-rank-num');
+    if (rankPill && rankNum) {
+      rankNum.textContent = isFirst ? '1st' : '2nd';
+      rankPill.classList.toggle('rank-1st', isFirst);
+      rankPill.classList.toggle('rank-2nd', !isFirst);
+    }
+    const pDot = document.getElementById('race-dot-player');
+    const rDot = document.getElementById('race-dot-rival');
+    const tFill = document.getElementById('race-track-fill');
+    const legLbl = document.getElementById('race-leg-lbl');
+    if (pDot && rDot) {
+      const pTrackPct = Math.max(0, Math.min(100, (pProg <= 1 ? pProg : 2.0 - pProg) * 100));
+      const rTrackPct = Math.max(0, Math.min(100, (rProg <= 1 ? rProg : 2.0 - rProg) * 100));
+      pDot.style.left = pTrackPct.toFixed(1) + '%';
+      rDot.style.left = rTrackPct.toFixed(1) + '%';
+      if (tFill) tFill.style.width = Math.max(0, Math.min(100, (pProg * 0.5) * 100)).toFixed(1) + '%';
+      if (legLbl) legLbl.textContent = player.hasAcorn ? 'Return!' : 'To Acorn';
     }
   }
 

@@ -1553,3 +1553,82 @@
 .dev-tools-body { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .dev-btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .dev-btn-row .tab-btn, .dev-btn-row .icon-btn { flex: 1 1 auto; justify-content: center; font-size: 12px; padding: 7px 10px; }
+
+/* v55: Compact Live Race Progress Bar (You vs AI Rival) */
+.race-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  min-width: 196px;
+  max-width: 260px;
+}
+.race-end-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #166534;
+  flex-shrink: 0;
+}
+.race-end-ico .ui-ico {
+  width: 14px;
+  height: 14px;
+}
+.race-track {
+  position: relative;
+  flex: 1;
+  height: 7px;
+  min-width: 84px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  overflow: visible;
+}
+.race-track-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #f59e0b);
+  transition: width 90ms linear;
+}
+.race-dot {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.35);
+  transition: left 90ms linear;
+}
+.race-dot-rival {
+  background: #ef4444;
+  z-index: 2;
+}
+.race-dot-player {
+  background: #16a34a;
+  z-index: 3;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.28), 0 2px 6px rgba(15, 23, 42, 0.35);
+}
+.race-leg-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #334155;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .race-progress-pill {
+    min-width: 152px;
+    max-width: 196px;
+    padding: 5px 9px;
+    gap: 6px;
+  }
+  .race-leg-lbl {
+    display: none;
+  }
+}
