@@ -3672,8 +3672,9 @@ function loadLevel(levelId) {
       facing: 1, grounded: true,
       hasAcorn: false, finished: false,
       runPhase: 0, jumpCd: 0,
-      rolling: 0, rollCd: 1.6, rollAngle: 0, wallKickCd: 0,
+      rolling: 0, rollCd: 1.6, rollAngle: 0, wallKickCd: 0, boostCd: 0,
       stuckTimer: 0, lastX: startX, lastY: startY,
+      lastSafeX: startX, lastSafeY: startY,
       wasFirst: true, leadCd: 1.5, dustTimer: 0, ridingPlat: null
     };
     if (rankPill) rankPill.style.display = '';
@@ -4839,6 +4840,7 @@ function stepPhysics(dt, time) {
       if (rv.leadCd > 0) rv.leadCd -= dt;
       if (rv.rollCd > 0) rv.rollCd -= dt;
       if (rv.wallKickCd > 0) rv.wallKickCd -= dt;
+      if (rv.boostCd > 0) rv.boostCd -= dt;
       if (rv.rolling > 0) {
         rv.rolling = Math.max(0, rv.rolling - dt);
         rv.rollAngle += dt * 16.5;
@@ -4859,12 +4861,19 @@ function stepPhysics(dt, time) {
           rv.grounded = false;
         }
       }
-      for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
-        const br = dynamicObjects.boostRings[bi].data;
-        if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 38) {
-          rv.vx = br.vx * 0.94;
-          rv.vy = br.vy * 0.94;
-          rv.grounded = false;
+      // v70: Rival Booster-Gate cooldown, wind-jet burst VFX & chain-dash rollCd reset
+      if (rv.boostCd <= 0) {
+        for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
+          const br = dynamicObjects.boostRings[bi].data;
+          if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 38) {
+            rv.vx = br.vx * 0.94;
+            rv.vy = br.vy * 0.94;
+            rv.grounded = false;
+            rv.boostCd = 0.42;
+            rv.rollCd = 0;
+            spawnBurst(toWX(br.x), toWY(br.y, activeLevel.height), 0x38bdf8, 7, 2.8, { additive: true, grav: 1.2, scale0: 0.72, scaleEnd: 0.05, life: 0.34 });
+            break;
+          }
         }
       }
       // v58: Rival vine-vault awareness so rival swings smoothly across vine gaps
@@ -4952,14 +4961,31 @@ function stepPhysics(dt, time) {
           }
         }
 
+        // v70: Proactive vine-gap jump targeting when a vine tip is reachable ahead over a gap
+        let vineAhead = false;
+        if (!groundFar && dynamicObjects.vineAnchor) {
+          const v = dynamicObjects.vineAnchor;
+          const vTipX = v.x + Math.sin(v.angle || 0) * Math.max(90, v.length);
+          const vTipY = v.y + Math.cos(v.angle || 0) * Math.max(90, v.length);
+          const vdx = (vTipX - rv.x) * dir;
+          if (vdx >= 28 && vdx <= 160 && vTipY >= rv.y - 175 && vTipY <= rv.y + 40) {
+            vineAhead = true;
+          }
+        }
+
         if (rv.grounded && rv.jumpCd <= 0) {
           const onShakingCrumble = !!(rv.ridingPlat && rv.ridingPlat.crumble && rv.ridingPlat.crumbleState === 'shaking');
           const needClimb = (goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead;
-          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftOrSpringAhead || onShakingCrumble) {
-            rv.vy = (needClimb || boosterAhead) ? -640 : -600;
+          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftOrSpringAhead || vineAhead || onShakingCrumble) {
+            // v70: Inherit 55% of horizontal moving-platform velocity on rival ferry leaps
+            if (rv.ridingPlat && rv.ridingPlat.dx) {
+              const rPlatVx = Math.max(-240, Math.min(240, rv.ridingPlat.dx / _lastStepDt));
+              rv.vx = Math.max(-440, Math.min(440, rv.vx + rPlatVx * 0.55));
+            }
+            rv.vy = (needClimb || boosterAhead || vineAhead) ? -640 : -600;
             rv.grounded = false;
             rv.rolling = 0;
-            rv.jumpCd = boosterAhead ? 0.44 : 0.38;
+            rv.jumpCd = (boosterAhead || vineAhead) ? 0.44 : 0.38;
           } else if (groundNear && groundFar && rv.rollCd <= 0 && rv.rolling <= 0 && Math.abs(dxGoal) > 150 && (pProg - rProg > -0.08)) {
             // Trigger authentic Roll-Dash speed burst on open straightaways!
             rv.rolling = 0.44;
@@ -5022,6 +5048,10 @@ function stepPhysics(dt, time) {
           rv.vy = 0;
           rv.grounded = true;
           rv.ridingPlat = bestFloor;
+          if (!bestFloor.crumble && !bestFloor.collapsed && bestFloor.w >= 40) {
+            rv.lastSafeX = Math.max(bestFloor.x + 18, Math.min(bestFloor.x + bestFloor.w - 18, rv.x));
+            rv.lastSafeY = bestFloor.y;
+          }
         }
       }
 
@@ -5064,7 +5094,10 @@ function stepPhysics(dt, time) {
       }
 
       if (rv.y > activeLevel.height + 120) {
-        const rSafe = findSafeRespawnPoint(Math.max(60, player.x - 90), player.y);
+        // v70: Respawn rival on its own last verified solid ledge instead of teleporting near player
+        const rSafe = (typeof rv.lastSafeX === 'number' && typeof rv.lastSafeY === 'number')
+          ? { x: rv.lastSafeX, y: rv.lastSafeY }
+          : findSafeRespawnPoint(Math.max(60, rv.x), rv.y);
         rv.x = rSafe.x;
         rv.y = rSafe.y - 2;
         rv.vx = 0; rv.vy = 0;
@@ -7248,7 +7281,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.69',
+    version: '1.0.70',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
