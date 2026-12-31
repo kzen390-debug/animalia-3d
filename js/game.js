@@ -1222,7 +1222,7 @@ function updateParticlePools(dt) {
   stepOne(fxIM, fxPool);
 }
 
-const keys = { left: false, right: false, up: false, shift: false };
+const keys = { left: false, right: false, up: false, down: false, shift: false };
 let activeLevel = LEVELS['tutorial-01'];
 let shamanPlatforms = [];
 let cachedPlatforms = [];
@@ -3595,6 +3595,9 @@ function stepPhysics(dt, time) {
     ? PHYS.wallSlideGrav
     : (falling ? PHYS.fallGrav : PHYS.riseGrav);
   if (nearApex && player.wallDir === 0) grav *= PHYS.apexGravMul;
+  if (keys.down && !player.grounded && !player.onVine && player.wallDir === 0 && player.vy > -40) {
+    grav *= 1.38;
+  }
   player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
   // v43/v46: Rising Meadow Updraft Wind Vents (buoyant sky lift + inUpdraft state for soar pose & steering)
   player.inUpdraft = false;
@@ -3641,6 +3644,7 @@ function stepPhysics(dt, time) {
           player.grounded = false;
           player.jumpCutAllowed = false;
           player.vineLaunchTimer = 0.55;
+          player.boostTrailTimer = 0.58;
           player.exciteTimer = Math.max(player.exciteTimer || 0, 0.48);
           player.earLagVel -= 3.6;
           triggerSquash(1.22, 1.4);
@@ -3655,6 +3659,20 @@ function stepPhysics(dt, time) {
           }
         }
       }
+    }
+  }
+
+  if (player.boostTrailTimer > 0) {
+    player.boostTrailTimer = Math.max(0, player.boostTrailTimer - dt);
+    if (player.grounded || player.onVine) {
+      player.boostTrailTimer = 0;
+    } else if (Math.random() < dt * 26) {
+      const col = Math.random() < 0.55 ? 0xfde047 : 0x38bdf8;
+      spawnBurst(
+        toWX(player.x - player.facing * 12),
+        toWY(player.y - player.h * 0.45, activeLevel.height),
+        col, 1, 1.35, { additive: true, grav: 0.4, scale0: 0.62, scaleEnd: 0.04, life: 0.30 }
+      );
     }
   }
 
@@ -4368,6 +4386,7 @@ function resetAllControls() {
   keys.left = false;
   keys.right = false;
   keys.up = false;
+  keys.down = false;
   keys.shift = false;
   physicsAcc = 0;
   ['pad-left', 'pad-right', 'pad-jump', 'pad-roll'].forEach((id) => {
@@ -4486,10 +4505,11 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'a' || e.key === 'ArrowLeft') keys.left = true;
   if (k === 'd' || e.key === 'ArrowRight') keys.right = true;
-  if (k === 'w' || e.key === ' ') {
+  if (k === 'w' || e.key === ' ' || e.key === 'ArrowUp') {
     if (!keys.up) performJump();
     keys.up = true;
   }
+  if (k === 's' || e.key === 'ArrowDown') keys.down = true;
   if (e.key === 'Shift') { performRoll(); }
   if (k === 'r') loadLevel(currentLevelId);
   if (e.key === 'Tab') {
@@ -4510,7 +4530,8 @@ window.addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'a' || e.key === 'ArrowLeft') keys.left = false;
   if (k === 'd' || e.key === 'ArrowRight') keys.right = false;
-  if (k === 'w' || e.key === ' ') { keys.up = false; releaseJump(); }
+  if (k === 'w' || e.key === ' ' || e.key === 'ArrowUp') { keys.up = false; releaseJump(); }
+  if (k === 's' || e.key === 'ArrowDown') keys.down = false;
 });
 
 function handleResize() {
@@ -4781,6 +4802,8 @@ function animate(now) {
       A.vineW = (A.vineW || 0) + ((isVineHang ? 1 : 0) - (A.vineW || 0)) * (1 - Math.exp(-24 * dt));
       const isUpdraftSoar = Boolean(player.inUpdraft && !player.grounded && !isRolling && !player.onVine);
       A.updraftW = (A.updraftW || 0) + ((isUpdraftSoar ? 1 : 0) - (A.updraftW || 0)) * (1 - Math.exp(-18 * dt));
+      const isBoostDash = Boolean((player.boostTrailTimer || 0) > 0 && !player.grounded && !isRolling && !player.onVine);
+      A.boostW = (A.boostW || 0) + ((isBoostDash ? 1 : 0) - (A.boostW || 0)) * (1 - Math.exp(-22 * dt));
       // Soft knee/pelvis landing absorption driven by squash compression
       const squashCompression = Math.max(0, 1 - player.squashY);
       A.landCushion += (Math.min(1, squashCompression * 3.8) - A.landCushion) * (1 - Math.exp(-16 * dt));
@@ -4840,18 +4863,19 @@ function animate(now) {
 
       // 5 & 6. Ears: spring-damped wind drag (lags head by 0.65 rad) + playful idle ear-flick + updraft breeze lift
       const updW = A.updraftW || 0;
+      const boostW = A.boostW || 0;
       const earFlick = Math.pow(Math.max(0, Math.sin(t * 0.72)), 12) * 0.28 * idleW;
-      const earWindL = updW * (0.36 + Math.sin(t * 16.0) * 0.14);
-      const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14);
+      const earWindL = updW * (0.36 + Math.sin(t * 16.0) * 0.14) - boostW * 0.52;
+      const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14) - boostW * 0.52;
       const earLRot = springJ('earL', player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12) - earFlick + earWindL, 18);
       const earRRot = springJ('earR', player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12) + earWindR, 17);
       if (J.earL) J.earL.rotation.x = earLRot;
       if (J.earR) J.earR.rotation.x = earRRot;
 
-      // Flowing Explorer Scarf Tails (pure wind, updraft billow & velocity secondary motion!)
-      const scarfLift = A.runW * 0.58 + fallW * 0.85 - riseW * 0.35 * (1 - updW) + updW * 1.15 + A.rollW * 0.40;
-      const scarfFlutterL = Math.sin(t * (4.5 + A.runW * 13.0 + updW * 14.0)) * (0.08 + A.runW * 0.24 + A.airW * 0.20 + updW * 0.28);
-      const scarfFlutterR = Math.sin(t * (4.8 + A.runW * 13.0 + updW * 14.0) + 1.1) * (0.08 + A.runW * 0.22 + A.airW * 0.18 + updW * 0.26);
+      // Flowing Explorer Scarf Tails (pure wind, updraft billow, boost slipstream & velocity secondary motion!)
+      const scarfLift = A.runW * 0.58 + fallW * 0.85 - riseW * 0.35 * (1 - updW) * (1 - boostW) + updW * 1.15 + boostW * 0.95 + A.rollW * 0.40;
+      const scarfFlutterL = Math.sin(t * (4.5 + A.runW * 13.0 + updW * 14.0 + boostW * 18.0)) * (0.08 + A.runW * 0.24 + A.airW * 0.20 + updW * 0.28 + boostW * 0.24);
+      const scarfFlutterR = Math.sin(t * (4.8 + A.runW * 13.0 + updW * 14.0 + boostW * 18.0) + 1.1) * (0.08 + A.runW * 0.22 + A.airW * 0.18 + updW * 0.26 + boostW * 0.22);
       if (J.scarfL) {
         J.scarfL.rotation.x = springJ('scarfLX', scarfLift + scarfFlutterL, 16);
         J.scarfL.rotation.y = springJ('scarfLY', turnBank * 1.2 + scarfFlutterL * 0.6, 15);
@@ -4866,10 +4890,10 @@ function animate(now) {
       const emoteWave = (!carryingAcorn && player.emoteTimer > 0 && (player.emoteType === 'cheer' || player.emoteType === 'happy' || player.emoteType === 'wow'));
       const wallW = A.wallW || 0;
       const vineW = A.vineW || 0;
-      const airMask = (1 - wallW * 0.7) * (1 - vineW * 0.85) * (1 - updW * 0.75);
+      const airMask = (1 - wallW * 0.7) * (1 - vineW * 0.85) * (1 - updW * 0.75) * (1 - boostW * 0.85);
       const updArmWave = Math.sin(t * 11.0) * 0.24 * updW;
-      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask + (-0.95 + updArmWave) * updW - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask + (-0.95 - updArmWave) * updW - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask + (-0.95 + updArmWave) * updW + 0.58 * boostW - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask + (-0.95 - updArmWave) * updW - 2.05 * boostW - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
       let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) * (1 - updW * 0.5) + 0.62 * updW + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
       let elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
