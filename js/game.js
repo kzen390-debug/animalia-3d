@@ -288,6 +288,39 @@ const LEVELS = {
     ],
     jumpTargets: [], farmPlots: []
   },
+  'stage-09': {
+    id: 'stage-09', name: 'Stage 09', theme: 'Starlight Canopy',
+    width: 2780, height: 680,
+    platforms: [
+      { id: 'canopy-base', x: 0, y: 470, w: 430, h: 170, kind: 'grass' },
+      { id: 'star-perch-1', x: 740, y: 360, w: 230, h: 40, kind: 'wood' },
+      { id: 'canopy-crumb', x: 1030, y: 360, w: 165, h: 36, kind: 'wood', crumble: true },
+      { id: 'canopy-hub', x: 1410, y: 275, w: 320, h: 330, kind: 'grass' },
+      { id: 'canopy-lift', x: 1850, y: 330, w: 175, h: 38, kind: 'wood', move: { axis: 'y', range: 95, speed: 1.55, phase: 0.4 } },
+      { id: 'star-crown', x: 2310, y: 195, w: 470, h: 340, kind: 'grass' }
+    ],
+    updrafts: [
+      { x: 1225, y: 480, w: 165, h: 320, force: 1720 }
+    ],
+    boostRings: [
+      { x: 565, y: 355, vx: 520, vy: -390 },
+      { x: 2135, y: 225, vx: 530, vy: -370 }
+    ],
+    vines: [],
+    spawn: { x: 125, y: 470 },
+    burrow: { x: 100, y: 470 },
+    acorn: { x: 2565, y: 160 },
+    checkpoints: [{ x: 1555, y: 275 }],
+    coins: [
+      { x: 475, y: 395 }, { x: 565, y: 355 }, { x: 660, y: 325 },
+      { x: 855, y: 315 }, { x: 1110, y: 315 },
+      { x: 1305, y: 340 }, { x: 1305, y: 255 },
+      { x: 1935, y: 255 },
+      { x: 2050, y: 245 }, { x: 2135, y: 225 }, { x: 2225, y: 190 },
+      { x: 2435, y: 155 }
+    ],
+    jumpTargets: [], farmPlots: []
+  },
   'home': {
     id: 'home', name: 'Home', theme: 'My Meadow Sandbox',
     width: 1600, height: 540, spawn: { x: 500, y: 390 },
@@ -367,6 +400,10 @@ const SFX = {
     playTone(523.25, 0.13, 'triangle', 659.25, 0.16);
     setTimeout(() => playTone(659.25, 0.14, 'triangle', 783.99, 0.15), 75);
     setTimeout(() => playTone(783.99, 0.22, 'sine', 1046.5, 0.15), 150);
+  },
+  boost: () => {
+    playTone(587.33, 0.10, 'triangle', 880.0, 0.18);
+    setTimeout(() => playTone(880.0, 0.13, 'sine', 1318.5, 0.16), 55);
   }
 };
 
@@ -392,6 +429,7 @@ const LEVEL_PAR_TIMES = {
   'stage-06':    [28, 44],
   'stage-07':    [29, 45],
   'stage-08':    [30, 48],
+  'stage-09':    [32, 50],
   'home':        [25, 45]
 };
 const RECORDS_KEY = 'animalia3d_v21_records';
@@ -777,6 +815,8 @@ const dynamicObjects = {
   crumblePlatforms: [],
   updrafts: [],
   updraftRingsIM: null,
+  boostRings: [],
+  boostRingsIM: null,
   coinsIM: null,
   coins: [],
   acornLight: null,
@@ -846,6 +886,7 @@ const player = {
   rodeMover: false,
   triggeredCrumble: false,
   usedUpdraft: false,
+  usedBoostRing: false,
   plantedCount: 0,
   levelComplete: false,
   emoteTimer: 0,
@@ -983,7 +1024,14 @@ const sharedMushroomCapMat = new THREE.MeshStandardMaterial({
   roughness: 0.62, metalness: 0.04
 });
 sharedMushroomCapMat.userData.shared = true;
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo]);
+// v47: Shared Air-Dash Boost Star Ring geometry & emissive gold-cyan material (1-draw-call InstancedMesh)
+const sharedBoostRingGeo = new THREE.TorusGeometry(0.62, 0.085, 8, 22);
+const sharedBoostRingMat = new THREE.MeshStandardMaterial({
+  color: '#fde047', emissive: '#38bdf8', emissiveIntensity: 0.58,
+  metalness: 0.55, roughness: 0.22
+});
+sharedBoostRingMat.userData.shared = true;
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -2542,6 +2590,8 @@ function clearWorld() {
   dynamicObjects.crumblePlatforms = [];
   dynamicObjects.updrafts = [];
   dynamicObjects.updraftRingsIM = null;
+  dynamicObjects.boostRings = [];
+  dynamicObjects.boostRingsIM = null;
   dynamicObjects.mistRibbons = [];
   dynamicObjects.mistRibbonsIM = null;
   dynamicObjects.coinsIM = null;
@@ -2604,7 +2654,7 @@ function loadLevel(levelId) {
     hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
-    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, usedUpdraft: false, plantedCount: 0, levelComplete: false,
+    usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, usedUpdraft: false, usedBoostRing: false, plantedCount: 0, levelComplete: false,
     checkpoint: null, checkpointLit: false,
     wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
@@ -2675,6 +2725,27 @@ function loadLevel(levelId) {
     worldGroup.add(updraftColsIM);
     worldGroup.add(updraftRingsIM);
     dynamicObjects.updraftRingsIM = updraftRingsIM;
+  }
+
+  // v47: Build 1-draw-call Instanced Air-Dash Boost Star Rings
+  const levelBoostRings = activeLevel.boostRings || [];
+  if (levelBoostRings.length > 0) {
+    const boostRingsIM = new THREE.InstancedMesh(sharedBoostRingGeo, sharedBoostRingMat, levelBoostRings.length);
+    boostRingsIM.frustumCulled = false;
+    for (let bi = 0; bi < levelBoostRings.length; bi++) {
+      const br = levelBoostRings[bi];
+      const bwx = toWX(br.x);
+      const bwy = toWY(br.y, activeLevel.height);
+      _tmpObj3D.position.set(bwx, bwy, 0);
+      _tmpObj3D.rotation.set(0, Math.PI * 0.36, 0);
+      _tmpObj3D.scale.setScalar(1.0);
+      _tmpObj3D.updateMatrix();
+      boostRingsIM.setMatrixAt(bi, _tmpObj3D.matrix);
+      dynamicObjects.boostRings.push({ data: br, wx: bwx, wy: bwy, cooldown: 0, pop: 0, phase: bi * 1.4 });
+    }
+    boostRingsIM.instanceMatrix.needsUpdate = true;
+    worldGroup.add(boostRingsIM);
+    dynamicObjects.boostRingsIM = boostRingsIM;
   }
 
   // v27: Build Handcrafted 3D Meadow Lantern Checkpoint Posts
@@ -3010,6 +3081,14 @@ function getLevelTasks() {
       { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
     ];
   }
+  if (currentLevelId === 'stage-09') {
+    return [
+      { label: 'Soar through a Starlight Boost Ring', done: player.usedBoostRing },
+      { label: 'Light the Canopy Lantern Checkpoint', done: player.checkpointLit },
+      { label: 'Grab the Golden Acorn at the Star Crown', done: player.hasAcorn || player.levelComplete },
+      { label: 'Carry it back to the Hamster Burrow', done: player.levelComplete }
+    ];
+  }
   return [
     { label: 'Free Play! Press Tab for Shaman Mode', done: shamanMode },
     { label: 'Click anywhere in Shaman Mode to spawn 3D props', done: shamanPlatforms.length > 0 },
@@ -3145,7 +3224,7 @@ function triggerVictory() {
   SFX.win();
   updateQuestUI();
 
-  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'stage-07', 'stage-08', 'home'];
+  const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'stage-07', 'stage-08', 'stage-09', 'home'];
   const idx = order.indexOf(currentLevelId);
   const nextId = order[(idx + 1) % order.length];
   const nextLvl = LEVELS[nextId];
@@ -3483,6 +3562,41 @@ function stepPhysics(dt, time) {
           spawnBurst(toWX(player.x + (Math.random() - 0.5) * 32), toWY(player.y, activeLevel.height) + 0.1, 0xe0f2fe, 1, 1.4, { additive: true, grav: -3.2, scale0: 0.5, scaleEnd: 0.05, life: 0.35 });
         }
         break;
+      }
+    }
+  }
+  // v47: Air-Dash Boost Star Rings (directional burst launch + sparkle ring pop)
+  if (dynamicObjects.boostRings.length > 0 && !player.onVine) {
+    const pMidY = player.y - player.h * 0.5;
+    for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
+      const bo = dynamicObjects.boostRings[bi];
+      if (bo.cooldown > 0) bo.cooldown = Math.max(0, bo.cooldown - dt);
+      if (bo.pop > 0) bo.pop = Math.max(0, bo.pop - dt * 2.6);
+      if (bo.cooldown <= 0) {
+        const dx = player.x - bo.data.x;
+        const dy = pMidY - bo.data.y;
+        if (dx * dx + dy * dy <= 48 * 48) {
+          bo.cooldown = 1.15;
+          bo.pop = 1.0;
+          player.vx = bo.data.vx;
+          player.vy = bo.data.vy;
+          player.facing = bo.data.vx >= 0 ? 1 : -1;
+          player.grounded = false;
+          player.jumpCutAllowed = false;
+          player.vineLaunchTimer = 0.55;
+          player.exciteTimer = Math.max(player.exciteTimer || 0, 0.48);
+          player.earLagVel -= 3.6;
+          triggerSquash(1.22, 1.4);
+          SFX.boost();
+          triggerHaptic(16);
+          spawnBurst(bo.wx, bo.wy, 0xfde047, 10, 3.6, { additive: true, grav: 1.5, scale0: 0.9, scaleEnd: 0.05, life: 0.45 });
+          spawnBurst(bo.wx, bo.wy, 0x38bdf8, 8, 3.0, { additive: true, grav: 0.8, scale0: 0.75, scaleEnd: 0.05, life: 0.40 });
+          spawnPopup(bo.wx, bo.wy + 0.95, 'BOOST!', 'combo');
+          if (!player.usedBoostRing) {
+            player.usedBoostRing = true;
+            questDirty = true;
+          }
+        }
       }
     }
   }
@@ -5094,6 +5208,20 @@ function animate(now) {
         }
       }
       rIM.instanceMatrix.needsUpdate = true;
+    }
+    if (dynamicObjects.boostRingsIM && dynamicObjects.boostRings.length > 0) {
+      const bIM = dynamicObjects.boostRingsIM;
+      for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
+        const bo = dynamicObjects.boostRings[bi];
+        const hoverY = bo.wy + Math.sin(t * 2.6 + bo.phase) * 0.14;
+        const sc = 1.0 + Math.sin(bo.pop * Math.PI) * 0.36;
+        _tmpObj3D.position.set(bo.wx, hoverY, 0);
+        _tmpObj3D.rotation.set(Math.sin(t * 1.4 + bo.phase) * 0.10, Math.PI * 0.36 + Math.sin(t * 1.8 + bo.phase) * 0.16, t * 1.6 + bo.phase);
+        _tmpObj3D.scale.setScalar(sc);
+        _tmpObj3D.updateMatrix();
+        bIM.setMatrixAt(bi, _tmpObj3D.matrix);
+      }
+      bIM.instanceMatrix.needsUpdate = true;
     }
     if (dynamicObjects.dandelionIM && dynamicObjects.dandelions.length > 0) {
       const dIM = dynamicObjects.dandelionIM;
