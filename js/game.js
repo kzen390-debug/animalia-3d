@@ -1031,7 +1031,31 @@ const sharedBoostRingMat = new THREE.MeshStandardMaterial({
   metalness: 0.55, roughness: 0.22
 });
 sharedBoostRingMat.userData.shared = true;
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo]);
+// v49: Hoist checkpoint lantern, jump-marker & farm-plot geometries/materials to eliminate reload GPU churn
+const sharedCpBaseGeo = new THREE.CylinderGeometry(0.24, 0.30, 0.16, 8);
+const sharedCpPostGeo = new THREE.CylinderGeometry(0.065, 0.085, 1.85, 8);
+const sharedCpArmGeo = new THREE.BoxGeometry(0.56, 0.075, 0.075);
+const sharedCpBraceGeo = new THREE.BoxGeometry(0.32, 0.055, 0.055);
+const sharedCpChainGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.18, 6);
+const sharedCpCapGeo = new THREE.ConeGeometry(0.21, 0.14, 6);
+const sharedCpGlassGeo = new THREE.CylinderGeometry(0.145, 0.125, 0.30, 6);
+const sharedCpBottomGeo = new THREE.CylinderGeometry(0.16, 0.12, 0.07, 6);
+const sharedMarkerOuterGeo = new THREE.TorusGeometry(0.70, 0.085, 12, 32);
+const sharedMarkerOuterMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.48, metalness: 0.4, roughness: 0.3 });
+sharedMarkerOuterMat.userData.shared = true;
+const sharedMarkerInnerGeo = new THREE.TorusGeometry(0.42, 0.045, 10, 24);
+const sharedMarkerInnerMat = new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#fbbf24', emissiveIntensity: 0.65 });
+sharedMarkerInnerMat.userData.shared = true;
+const sharedMarkerBeaconGeo = new THREE.CylinderGeometry(0.46, 0.62, 1.35, 16, 1, true);
+const sharedMarkerBeaconMat = new THREE.MeshBasicMaterial({ color: '#fde68a', transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+sharedMarkerBeaconMat.userData.shared = true;
+const sharedFarmSoilGeo = new THREE.SphereGeometry(0.66, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+const sharedFarmSoilMat = new THREE.MeshStandardMaterial({ color: '#6b3a1e', roughness: 0.94 });
+sharedFarmSoilMat.userData.shared = true;
+const sharedFarmRimGeo = new THREE.TorusGeometry(0.68, 0.09, 8, 20);
+const sharedFarmRimMat = new THREE.MeshStandardMaterial({ color: '#8b5e34', roughness: 0.88 });
+sharedFarmRimMat.userData.shared = true;
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo, sharedCpBaseGeo, sharedCpPostGeo, sharedCpArmGeo, sharedCpBraceGeo, sharedCpChainGeo, sharedCpCapGeo, sharedCpGlassGeo, sharedCpBottomGeo, sharedMarkerOuterGeo, sharedMarkerInnerGeo, sharedMarkerBeaconGeo, sharedFarmSoilGeo, sharedFarmRimGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -1111,6 +1135,9 @@ function spawnBurst(wx, wy, colorHex, count = 8, speed = 2.6, opts) {
   const pool = isAdditive ? fxPool : dustPool;
   const size = isAdditive ? FX_POOL_SIZE : DUST_POOL_SIZE;
   if (!im || !pool.length) return;
+  if (typeof _perf !== 'undefined' && _perf.curDpr <= 0.85 && count > 3) {
+    count = Math.max(3, Math.ceil(count * 0.6));
+  }
 
   const grav = (opts && opts.grav !== undefined) ? opts.grav : (isAdditive ? 3.2 : 6.2);
   const scale0 = (opts && opts.scale0 !== undefined) ? opts.scale0 : (isAdditive ? 0.95 : 0.82);
@@ -2758,19 +2785,19 @@ function loadLevel(levelId) {
       roughness: 0.25, metalness: 0.1
     });
 
-    const baseStone = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.16, 8), ironMat);
+    const baseStone = new THREE.Mesh(sharedCpBaseGeo, ironMat);
     baseStone.position.y = 0.08;
     cpGroup.add(baseStone);
 
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 1.85, 8), postMat);
+    const post = new THREE.Mesh(sharedCpPostGeo, postMat);
     post.position.y = 0.98;
     cpGroup.add(post);
 
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.075, 0.075), postMat);
+    const arm = new THREE.Mesh(sharedCpArmGeo, postMat);
     arm.position.set(0.24, 1.82, 0);
     cpGroup.add(arm);
 
-    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.055), postMat);
+    const brace = new THREE.Mesh(sharedCpBraceGeo, postMat);
     brace.position.set(0.14, 1.66, 0);
     brace.rotation.z = 0.78;
     cpGroup.add(brace);
@@ -2778,19 +2805,19 @@ function loadLevel(levelId) {
     const lanternPivot = new THREE.Group();
     lanternPivot.position.set(0.46, 1.78, 0);
 
-    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 6), ironMat);
+    const chain = new THREE.Mesh(sharedCpChainGeo, ironMat);
     chain.position.y = -0.09;
     lanternPivot.add(chain);
 
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.14, 6), ironMat);
+    const cap = new THREE.Mesh(sharedCpCapGeo, ironMat);
     cap.position.y = -0.22;
     lanternPivot.add(cap);
 
-    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.125, 0.30, 6), glassMat);
+    const glass = new THREE.Mesh(sharedCpGlassGeo, glassMat);
     glass.position.y = -0.42;
     lanternPivot.add(glass);
 
-    const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.07, 6), ironMat);
+    const bottom = new THREE.Mesh(sharedCpBottomGeo, ironMat);
     bottom.position.y = -0.59;
     lanternPivot.add(bottom);
 
@@ -2835,18 +2862,9 @@ function loadLevel(levelId) {
   // Build Detailed Jump Target Markers (layered gilded ring + inner crystal ring + subtle glow column)
   for (const jt of activeLevel.jumpTargets) {
     const mkGroup = new THREE.Group();
-    const outerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.70, 0.085, 12, 32),
-      new THREE.MeshStandardMaterial({ color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.48, metalness: 0.4, roughness: 0.3 })
-    );
-    const innerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.42, 0.045, 10, 24),
-      new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#fbbf24', emissiveIntensity: 0.65 })
-    );
-    const beaconCol = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.62, 1.35, 16, 1, true),
-      new THREE.MeshBasicMaterial({ color: '#fde68a', transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
-    );
+    const outerRing = new THREE.Mesh(sharedMarkerOuterGeo, sharedMarkerOuterMat);
+    const innerRing = new THREE.Mesh(sharedMarkerInnerGeo, sharedMarkerInnerMat);
+    const beaconCol = new THREE.Mesh(sharedMarkerBeaconGeo, sharedMarkerBeaconMat);
     beaconCol.rotation.x = Math.PI / 2;
     beaconCol.position.z = -0.68;
     mkGroup.add(outerRing, innerRing, beaconCol);
@@ -2934,15 +2952,9 @@ function loadLevel(levelId) {
   // Build Detailed Farm Plots (timber planter border + mounded rich soil + rim pebbles)
   for (const fp of activeLevel.farmPlots) {
     const fpGroup = new THREE.Group();
-    const soil = new THREE.Mesh(
-      new THREE.SphereGeometry(0.66, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      new THREE.MeshStandardMaterial({ color: '#6b3a1e', roughness: 0.94 })
-    );
+    const soil = new THREE.Mesh(sharedFarmSoilGeo, sharedFarmSoilMat);
     soil.scale.set(1.0, 0.34, 1.0);
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.68, 0.09, 8, 20),
-      new THREE.MeshStandardMaterial({ color: '#8b5e34', roughness: 0.88 })
-    );
+    const rim = new THREE.Mesh(sharedFarmRimGeo, sharedFarmRimMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.y = 0.04;
     fpGroup.add(soil, rim);
