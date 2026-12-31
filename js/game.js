@@ -776,6 +776,7 @@ const dynamicObjects = {
   movingPlatforms: [],
   crumblePlatforms: [],
   updrafts: [],
+  updraftRingsIM: null,
   coinsIM: null,
   coins: [],
   acornLight: null,
@@ -946,7 +947,31 @@ const sharedIceCrystalMat = new THREE.MeshStandardMaterial({
   roughness: 0.14, metalness: 0.25, transparent: true, opacity: 0.86, flatShading: true
 });
 sharedIceCrystalMat.userData.shared = true;
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo]);
+// v44: Shared updraft, coin, and checkpoint resources for O(1) instanced draw calls & zero reload churn
+const sharedUpdraftColGeo = new THREE.CylinderGeometry(0.42, 0.34, 1.0, 12, 1, true);
+const sharedUpdraftColMat = new THREE.MeshBasicMaterial({
+  color: 0xbae6fd, transparent: true, opacity: 0.14,
+  side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+});
+sharedUpdraftColMat.userData.shared = true;
+const sharedUpdraftRingGeo = new THREE.TorusGeometry(0.36, 0.045, 6, 16);
+const sharedUpdraftRingMat = new THREE.MeshBasicMaterial({
+  color: 0xe0f2fe, transparent: true, opacity: 0.52,
+  depthWrite: false, blending: THREE.AdditiveBlending
+});
+sharedUpdraftRingMat.userData.shared = true;
+const sharedCoinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.065, 14);
+sharedCoinGeo.rotateX(Math.PI * 0.5);
+const sharedCoinMat = new THREE.MeshStandardMaterial({
+  color: '#fbbf24', emissive: '#d97706', emissiveIntensity: 0.35,
+  metalness: 0.72, roughness: 0.24
+});
+sharedCoinMat.userData.shared = true;
+const sharedCpPostMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85, metalness: 0.05 });
+sharedCpPostMat.userData.shared = true;
+const sharedCpIronMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
+sharedCpIronMat.userData.shared = true;
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -2454,6 +2479,7 @@ function clearWorld() {
   dynamicObjects.movingPlatforms = [];
   dynamicObjects.crumblePlatforms = [];
   dynamicObjects.updrafts = [];
+  dynamicObjects.updraftRingsIM = null;
   dynamicObjects.mistRibbons = [];
   dynamicObjects.mistRibbonsIM = null;
   dynamicObjects.coinsIM = null;
@@ -2554,45 +2580,46 @@ function loadLevel(levelId) {
     }
   }
 
-  // v43: Build Rising Meadow Updraft Wind Vent Columns (thermal lift + rising breeze rings)
-  for (const ud of (activeLevel.updrafts || [])) {
-    const udGroup = new THREE.Group();
-    const uwx = toWX(ud.x + ud.w * 0.5);
-    const uwy = toWY(ud.y, activeLevel.height);
-    const uwW = ud.w * SCALE;
-    const uwH = ud.h * SCALE;
-    udGroup.position.set(uwx, uwy, 0);
+  // v44: Build Instanced Rising Meadow Updraft Wind Vents (2 total draw calls: columns + rising rings)
+  const levelUpdrafts = activeLevel.updrafts || [];
+  if (levelUpdrafts.length > 0) {
+    const updraftColsIM = new THREE.InstancedMesh(sharedUpdraftColGeo, sharedUpdraftColMat, levelUpdrafts.length);
+    const updraftRingsIM = new THREE.InstancedMesh(sharedUpdraftRingGeo, sharedUpdraftRingMat, levelUpdrafts.length * 3);
+    updraftColsIM.frustumCulled = false;
+    updraftRingsIM.frustumCulled = false;
+    for (let ui = 0; ui < levelUpdrafts.length; ui++) {
+      const ud = levelUpdrafts[ui];
+      const uwx = toWX(ud.x + ud.w * 0.5);
+      const uwy = toWY(ud.y, activeLevel.height);
+      const uwW = ud.w * SCALE;
+      const uwH = ud.h * SCALE;
+      _tmpObj3D.position.set(uwx, uwy + uwH * 0.5, 0);
+      _tmpObj3D.rotation.set(0, 0, 0);
+      _tmpObj3D.scale.set(uwW, uwH, uwW);
+      _tmpObj3D.updateMatrix();
+      updraftColsIM.setMatrixAt(ui, _tmpObj3D.matrix);
 
-    const colMat = new THREE.MeshBasicMaterial({
-      color: 0xbae6fd, transparent: true, opacity: 0.14,
-      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
-    });
-    const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(uwW * 0.42, uwW * 0.34, uwH, 12, 1, true), colMat);
-    colMesh.position.y = uwH * 0.5;
-    udGroup.add(colMesh);
-
-    const ringGeo = new THREE.TorusGeometry(uwW * 0.36, 0.045, 6, 16);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe, transparent: true, opacity: 0.52,
-      depthWrite: false, blending: THREE.AdditiveBlending
-    });
-    const rings = [];
-    for (let ri = 0; ri < 3; ri++) {
-      const rMesh = new THREE.Mesh(ringGeo, ringMat);
-      rMesh.rotation.x = Math.PI * 0.5;
-      rMesh.position.y = (ri / 3) * uwH;
-      udGroup.add(rMesh);
-      rings.push({ mesh: rMesh, phase: ri / 3 });
+      for (let ri = 0; ri < 3; ri++) {
+        _tmpObj3D.position.set(uwx, uwy + (ri / 3) * uwH, 0);
+        _tmpObj3D.rotation.set(Math.PI * 0.5, 0, ri);
+        _tmpObj3D.scale.set(uwW, uwW, 1);
+        _tmpObj3D.updateMatrix();
+        updraftRingsIM.setMatrixAt(ui * 3 + ri, _tmpObj3D.matrix);
+      }
+      dynamicObjects.updrafts.push({ data: ud, uwW, uwH, uwx, uwy });
     }
-    worldGroup.add(udGroup);
-    dynamicObjects.updrafts.push({ data: ud, group: udGroup, rings, uwH, uwx, uwy });
+    updraftColsIM.instanceMatrix.needsUpdate = true;
+    updraftRingsIM.instanceMatrix.needsUpdate = true;
+    worldGroup.add(updraftColsIM);
+    worldGroup.add(updraftRingsIM);
+    dynamicObjects.updraftRingsIM = updraftRingsIM;
   }
 
   // v27: Build Handcrafted 3D Meadow Lantern Checkpoint Posts
   for (const cp of (activeLevel.checkpoints || [])) {
     const cpGroup = new THREE.Group();
-    const postMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85, metalness: 0.05 });
-    const ironMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
+    const postMat = sharedCpPostMat;
+    const ironMat = sharedCpIronMat;
     const glassMat = new THREE.MeshStandardMaterial({
       color: '#cbd5e1', emissive: '#64748b', emissiveIntensity: 0.22,
       roughness: 0.25, metalness: 0.1
@@ -2656,16 +2683,7 @@ function loadLevel(levelId) {
   // v31: Build 1-draw-call Instanced Collectible Meadow Coins along jump arcs
   const levelCoins = activeLevel.coins || [];
   if (levelCoins.length > 0) {
-    const coinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.065, 14);
-    coinGeo.rotateX(Math.PI * 0.5);
-    const coinMat = new THREE.MeshStandardMaterial({
-      color: '#fbbf24',
-      emissive: '#d97706',
-      emissiveIntensity: 0.35,
-      metalness: 0.72,
-      roughness: 0.24
-    });
-    const coinsIM = new THREE.InstancedMesh(coinGeo, coinMat, levelCoins.length);
+    const coinsIM = new THREE.InstancedMesh(sharedCoinGeo, sharedCoinMat, levelCoins.length);
     for (let i = 0; i < levelCoins.length; i++) {
       const c = levelCoins[i];
       const wx = toWX(c.x), wy = toWY(c.y, activeLevel.height);
@@ -4101,11 +4119,13 @@ window.addEventListener('blur', resetAllControls);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     resetAllControls();
+    physicsAcc = 0;
     if (audioCtx && audioCtx.state === 'running') {
       audioCtx.suspend().catch(() => {});
     }
   } else {
     lastTime = performance.now();
+    physicsAcc = 0;
     if (audioCtx && audioCtx.state === 'suspended' && !sfxMuted) {
       audioCtx.resume().catch(() => {});
     }
@@ -4261,6 +4281,7 @@ var _perf = {
 };
 
 function stepAdaptiveDpr(rawDtMs) {
+  if (rawDtMs > 250) return; // Ignore tab-resume or OS pause spikes so DPR does not falsely dip
   _perf.emaMs = _perf.emaMs * 0.9 + Math.min(50, rawDtMs) * 0.1;
   _perf.sampleAcc += rawDtMs;
   if (_perf.sampleAcc < 1200) return;
@@ -4971,18 +4992,21 @@ function animate(now) {
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
-    if (dynamicObjects.updrafts.length > 0) {
+    if (dynamicObjects.updraftRingsIM && dynamicObjects.updrafts.length > 0) {
+      const rIM = dynamicObjects.updraftRingsIM;
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
         const uo = dynamicObjects.updrafts[ui];
-        for (let ri = 0; ri < uo.rings.length; ri++) {
-          const rg = uo.rings[ri];
-          const frac = (t * 0.62 + rg.phase) % 1.0;
-          rg.mesh.position.y = frac * uo.uwH;
-          const sc = 0.72 + Math.sin(frac * Math.PI) * 0.38;
-          rg.mesh.scale.set(sc, sc, 1);
-          rg.mesh.rotation.z = t * 1.4 + ri;
+        for (let ri = 0; ri < 3; ri++) {
+          const frac = (t * 0.62 + ri / 3) % 1.0;
+          const sc = uo.uwW * (0.72 + Math.sin(frac * Math.PI) * 0.38);
+          _tmpObj3D.position.set(uo.uwx, uo.uwy + frac * uo.uwH, 0);
+          _tmpObj3D.rotation.set(Math.PI * 0.5, 0, t * 1.4 + ri);
+          _tmpObj3D.scale.set(sc, sc, 1);
+          _tmpObj3D.updateMatrix();
+          rIM.setMatrixAt(ui * 3 + ri, _tmpObj3D.matrix);
         }
       }
+      rIM.instanceMatrix.needsUpdate = true;
     }
     if (dynamicObjects.dandelionIM && dynamicObjects.dandelions.length > 0) {
       const dIM = dynamicObjects.dandelionIM;
