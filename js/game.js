@@ -5854,9 +5854,16 @@ function animate(now) {
       const sinElbL  = Math.sin(pL - 0.35);
       const sinElbR  = Math.sin(pR - 0.35);
 
+      // v1.0.60: Species-distinct animation profiles + race-countdown crouch anticipation
+      const _sp = selectedHeroId;
+      const _spEarn = (_sp === 'bunny') ? 1.48 : (_sp === 'fox') ? 1.12 : (_sp === 'cat') ? 1.05 : 1.0;
+      const _spLean = (_sp === 'fox') ? 1.20 : (_sp === 'cat') ? 1.08 : (_sp === 'bunny') ? 0.94 : 1.0;
+      const _spHeadBob = (_sp === 'cat') ? 0.72 : (_sp === 'hamster') ? 1.24 : 1.0;
+      const _cdCrouch = (raceCountdown && raceCountdown.active && raceCountdown.timer > 0) ? Math.min(1, (3.6 - raceCountdown.timer) * 0.65) : 0;
+
       // 1. Pelvis: true Contact->Down->Passing->Up vertical bounce (drops sharpest right after contact!) + turn banking
-      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW - A.landCushion * 0.09 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
-      const pelvX = springJ('pelvX', A.runW * 0.22 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
+      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW * _spHeadBob - A.landCushion * 0.09 - _cdCrouch * 0.11 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
+      const pelvX = springJ('pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
       const pelvY = springJ('pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
       const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 - (A.wallW || 0) * player.wallDir * 0.16 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
       if (J.pelvis) {
@@ -5893,8 +5900,10 @@ function animate(now) {
       const earFlick = Math.pow(Math.max(0, Math.sin(t * 0.72)), 12) * 0.28 * idleW;
       const earWindL = updW * (0.36 + Math.sin(t * 16.0) * 0.14) - boostW * 0.52;
       const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14) - boostW * 0.52;
-      const earLRot = springJ('earL', player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12) - earFlick + earWindL, 18);
-      const earRRot = springJ('earR', player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12) + earWindR, 17);
+      const _cdEarPin = -_cdCrouch * 0.34;
+      const _bunnyIdleTilt = (_sp === 'bunny') ? Math.sin(t * 1.9) * 0.08 * idleW : 0;
+      const earLRot = springJ('earL', (player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn - earFlick + earWindL + _cdEarPin + _bunnyIdleTilt, 18);
+      const earRRot = springJ('earR', (player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn + earWindR + _cdEarPin - _bunnyIdleTilt, 17);
       if (J.earL) J.earL.rotation.x = earLRot;
       if (J.earR) J.earR.rotation.x = earRRot;
 
