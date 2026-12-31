@@ -1009,6 +1009,43 @@ const sharedBurrowFlagMatL = new THREE.MeshStandardMaterial({ color: '#10b981', 
 sharedBurrowFlagMatL.userData.shared = true;
 const sharedBurrowFlagMatR = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#92400e', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide });
 sharedBurrowFlagMatR.userData.shared = true;
+// v64: Hoisted shared geometries & festive bunting materials for Burrow Finish-Line Arch & Acorn Sparkle Beacon
+const sharedBurrowPostGeo = new THREE.CylinderGeometry(0.065, 0.085, 2.35, 8);
+sharedBurrowPostGeo.userData.shared = true;
+const sharedBurrowFinialGeo = new THREE.SphereGeometry(0.12, 10, 10);
+sharedBurrowFinialGeo.userData.shared = true;
+const sharedBurrowFlagGeo = new THREE.PlaneGeometry(0.76, 0.44, 4, 1);
+sharedBurrowFlagGeo.userData.shared = true;
+const sharedBurrowBuntingGeo = new THREE.ConeGeometry(0.135, 0.28, 3);
+sharedBurrowBuntingGeo.rotateX(Math.PI);
+sharedBurrowBuntingGeo.translate(0, -0.14, 0);
+sharedBurrowBuntingGeo.userData.shared = true;
+const sharedBurrowRopeGeo = new THREE.TubeGeometry(
+  new THREE.QuadraticBezierCurve3(new THREE.Vector3(-1.55, 0, 0), new THREE.Vector3(0, -0.26, 0), new THREE.Vector3(1.55, 0, 0)),
+  16, 0.022, 6, false
+);
+sharedBurrowRopeGeo.userData.shared = true;
+const sharedBurrowRopeMat = new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.78 });
+sharedBurrowRopeMat.userData.shared = true;
+const sharedBurrowBuntingMats = [
+  sharedBurrowFlagMatR,
+  sharedBurrowFlagMatL,
+  new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#7f1d1d', emissiveIntensity: 0.18, roughness: 0.48, side: THREE.DoubleSide }),
+  new THREE.MeshStandardMaterial({ color: '#fef3c7', emissive: '#78350f', emissiveIntensity: 0.10, roughness: 0.52, side: THREE.DoubleSide })
+];
+sharedBurrowBuntingMats.forEach((m) => { m.userData.shared = true; });
+const sharedAcornHaloGeo = new THREE.TorusGeometry(0.62, 0.032, 8, 28);
+sharedAcornHaloGeo.userData.shared = true;
+const sharedAcornInnerHaloGeo = new THREE.TorusGeometry(0.46, 0.020, 6, 24);
+sharedAcornInnerHaloGeo.userData.shared = true;
+const sharedAcornSparkleGeo = new THREE.OctahedronGeometry(0.068, 0);
+sharedAcornSparkleGeo.userData.shared = true;
+const sharedAcornHaloMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.74 });
+sharedAcornHaloMat.userData.shared = true;
+const sharedAcornInnerHaloMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.58 });
+sharedAcornInnerHaloMat.userData.shared = true;
+const sharedAcornSparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+sharedAcornSparkleMat.userData.shared = true;
 const _cliffM = new THREE.Matrix4(), _cliffP = new THREE.Vector3(), _cliffQ = new THREE.Quaternion(), _cliffS = new THREE.Vector3(), _cliffE = new THREE.Euler(), _cliffC = new THREE.Color();
 // v37: Shared 5-petal stylized wildflower blossom geometry & wind-swayed material
 const sharedFlowerGeo = (() => {
@@ -3424,15 +3461,27 @@ function loadLevel(levelId) {
     aShad.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.025, 0);
     worldGroup.add(aShad);
     dynamicObjects.acornShadow = aShad;
-    // v56: Gleaming orbiting Golden Aura Halo around uncollected Golden Acorn
-    const haloMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(0.62, 0.032, 8, 28),
-      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72 })
-    );
-    haloMesh.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.52, 0);
-    haloMesh.rotation.set(Math.PI * 0.38, 0.2, 0);
-    worldGroup.add(haloMesh);
-    dynamicObjects.acornHalo = haloMesh;
+    // v64: Dual-ring Golden Aura Beacon + 4 orbiting diamond sparkle gems around uncollected Golden Acorn
+    const haloGroup = new THREE.Group();
+    haloGroup.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.52, 0);
+    haloGroup.rotation.set(Math.PI * 0.38, 0.2, 0);
+    const outerRing = new THREE.Mesh(sharedAcornHaloGeo, sharedAcornHaloMat);
+    outerRing.userData.shared = true;
+    haloGroup.add(outerRing);
+    const innerRing = new THREE.Mesh(sharedAcornInnerHaloGeo, sharedAcornInnerHaloMat);
+    innerRing.userData.shared = true;
+    innerRing.rotation.set(Math.PI * 0.42, 0.5, 0);
+    haloGroup.add(innerRing);
+    haloGroup.userData.innerRing = innerRing;
+    for (let si = 0; si < 4; si++) {
+      const ang = (si / 4) * Math.PI * 2;
+      const gem = new THREE.Mesh(sharedAcornSparkleGeo, sharedAcornSparkleMat);
+      gem.userData.shared = true;
+      gem.position.set(Math.cos(ang) * 0.68, Math.sin(ang) * 0.68, 0);
+      haloGroup.add(gem);
+    }
+    worldGroup.add(haloGroup);
+    dynamicObjects.acornHalo = haloGroup;
   }
 
   // Mount Sculta Hamster Burrow + cozy lantern point light
@@ -3457,33 +3506,47 @@ function loadLevel(levelId) {
     bLight.position.set(toWX(levelHole.x) - 0.35, toWY(levelHole.y, activeLevel.height) + 1.2, 0.95);
     worldGroup.add(bLight);
     dynamicObjects.burrowLight = bLight;
-    // v56: High-craft Meadow Finish-Line Pennant Posts framing the Burrow on race stages
+    // v64: High-craft Meadow Finish-Line Arch (hoisted posts + overhead festive bunting garland)
     if (activeLevel.acorn && activeLevel.id !== 'home') {
-      const postMat = sharedBurrowPostMat;
-      const finialMat = sharedBurrowFinialMat;
-      const flagMatL = sharedBurrowFlagMatL;
-      const flagMatR = sharedBurrowFlagMatR;
-      const postGeo = new THREE.CylinderGeometry(0.065, 0.085, 2.35, 8);
-      const finialGeo = new THREE.SphereGeometry(0.12, 10, 10);
-      const flagGeo = new THREE.PlaneGeometry(0.76, 0.44, 4, 1);
       const bx = toWX(levelHole.x);
       const by = toWY(levelHole.y, activeLevel.height);
       [-1.55, 1.55].forEach((ox, idx) => {
-        const post = new THREE.Mesh(postGeo, postMat);
+        const post = new THREE.Mesh(sharedBurrowPostGeo, sharedBurrowPostMat);
+        post.userData.shared = true;
         post.position.set(bx + ox, by + 1.15, -0.18);
         post.castShadow = true;
         worldGroup.add(post);
-        const fin = new THREE.Mesh(finialGeo, finialMat);
+        const fin = new THREE.Mesh(sharedBurrowFinialGeo, sharedBurrowFinialMat);
+        fin.userData.shared = true;
         fin.position.set(bx + ox, by + 2.38, -0.18);
         worldGroup.add(fin);
         const flagPivot = new THREE.Group();
         flagPivot.position.set(bx + ox, by + 2.02, -0.18);
-        const flag = new THREE.Mesh(flagGeo, idx === 0 ? flagMatL : flagMatR);
+        const flag = new THREE.Mesh(sharedBurrowFlagGeo, idx === 0 ? sharedBurrowFlagMatL : sharedBurrowFlagMatR);
+        flag.userData.shared = true;
         flag.position.set(idx === 0 ? -0.38 : 0.38, 0, 0);
         flagPivot.add(flag);
         worldGroup.add(flagPivot);
-        dynamicObjects.burrowPennants.push({ pivot: flagPivot, phase: idx * Math.PI * 0.8 });
+        dynamicObjects.burrowPennants.push({ pivot: flagPivot, phase: idx * Math.PI * 0.8, isBunting: false });
       });
+      // Overhead rope garland spanning both finials with 7 alternating meadow bunting pennants
+      const rope = new THREE.Mesh(sharedBurrowRopeGeo, sharedBurrowRopeMat);
+      rope.userData.shared = true;
+      rope.position.set(bx, by + 2.36, -0.18);
+      worldGroup.add(rope);
+      const BUNTING_N = 7;
+      for (let bi = 0; bi < BUNTING_N; bi++) {
+        const u = (bi + 0.5) / BUNTING_N;
+        const rx = -1.55 + u * 3.10;
+        const sag = 4 * u * (1 - u) * -0.13;
+        const bPivot = new THREE.Group();
+        bPivot.position.set(bx + rx, by + 2.36 + sag, -0.18);
+        const bunt = new THREE.Mesh(sharedBurrowBuntingGeo, sharedBurrowBuntingMats[bi % sharedBurrowBuntingMats.length]);
+        bunt.userData.shared = true;
+        bPivot.add(bunt);
+        worldGroup.add(bPivot);
+        dynamicObjects.burrowPennants.push({ pivot: bPivot, phase: bi * 0.65, isBunting: true });
+      }
     }
   }
 
@@ -6463,12 +6526,16 @@ function animate(now) {
       }
       pIM.instanceMatrix.needsUpdate = true;
     }
-    // v56: Animate Golden Acorn Halo & Burrow Finish-Line Pennants
+    // v64: Animate Dual-Ring Golden Acorn Sparkle Beacon & Burrow Finish-Line Arch Bunting
     if (dynamicObjects.acornHalo) {
       dynamicObjects.acornHalo.visible = !player.hasAcorn;
       if (!player.hasAcorn) {
         dynamicObjects.acornHalo.rotation.z = t * 2.1;
         dynamicObjects.acornHalo.rotation.y = t * 1.3;
+        if (dynamicObjects.acornHalo.userData && dynamicObjects.acornHalo.userData.innerRing) {
+          dynamicObjects.acornHalo.userData.innerRing.rotation.z = -t * 3.1;
+          dynamicObjects.acornHalo.userData.innerRing.rotation.x = Math.PI * 0.42 + Math.sin(t * 2.2) * 0.18;
+        }
         const hPulse = 1.0 + Math.sin(t * 4.2) * 0.08;
         dynamicObjects.acornHalo.scale.setScalar(hPulse);
       }
@@ -6476,8 +6543,13 @@ function animate(now) {
     if (dynamicObjects.burrowPennants && dynamicObjects.burrowPennants.length) {
       for (let pi = 0; pi < dynamicObjects.burrowPennants.length; pi++) {
         const bp = dynamicObjects.burrowPennants[pi];
-        bp.pivot.rotation.y = Math.sin(t * 3.6 + bp.phase) * 0.24;
-        bp.pivot.rotation.z = Math.sin(t * 2.4 + bp.phase) * 0.06;
+        if (bp.isBunting) {
+          bp.pivot.rotation.x = Math.sin(t * 4.2 + bp.phase) * 0.22;
+          bp.pivot.rotation.z = Math.cos(t * 2.8 + bp.phase) * 0.08;
+        } else {
+          bp.pivot.rotation.y = Math.sin(t * 3.6 + bp.phase) * 0.24;
+          bp.pivot.rotation.z = Math.sin(t * 2.4 + bp.phase) * 0.06;
+        }
       }
     }
     // v56: Full 15-Joint Articulated Animation for 3D AI Rival Racer NPC
@@ -7061,7 +7133,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.63',
+    version: '1.0.64',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,

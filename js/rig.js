@@ -185,6 +185,12 @@ function attachCharacterPolish(joints, parts, isRival) {
       cl.userData.shared = true;
       cl.position.set(side === 'L' ? 0.018 : -0.018, 0.024, 0.048);
       ej.add(cl);
+      // v64: Secondary micro lower-opposite eye catchlight for expressive dual sparkle
+      const cl2 = new THREE.Mesh(RIG_SHARED.catchlightGeo, RIG_SHARED.glossWhiteMat);
+      cl2.userData.shared = true;
+      cl2.scale.setScalar(0.45);
+      cl2.position.set(side === 'L' ? -0.014 : 0.014, -0.016, 0.046);
+      ej.add(cl2);
     }
   }
 
