@@ -224,13 +224,31 @@ function attachCharacterPolish(joints, parts, isRival) {
     joints.head.add(ribR);
     joints.rivalRibbonR = ribR;
   } else if (!isRival && joints.head) {
-    // Emerald-gold meadow explorer headband accent for Player Hero
+    // Emerald-gold meadow explorer headband + twin velocity-reactive trailing ribbons for Player Hero
     const band = new THREE.Mesh(RIG_SHARED.headbandGeo, RIG_SHARED.emeraldMat);
     band.userData.shared = true;
     band.rotation.x = Math.PI * 0.5 + 0.18;
     band.scale.set(1.02, 1.02, 0.88);
     band.position.set(0, 0.28, 0.01);
     joints.head.add(band);
+
+    const hRibL = new THREE.Group();
+    hRibL.position.set(-0.07, 0.27, -0.21);
+    const hRibLMesh = new THREE.Mesh(RIG_SHARED.ribbonGeo, RIG_SHARED.emeraldMat);
+    hRibLMesh.userData.shared = true;
+    hRibLMesh.position.set(0, 0, -0.11);
+    hRibL.add(hRibLMesh);
+    joints.head.add(hRibL);
+    joints.heroRibbonL = hRibL;
+
+    const hRibR = new THREE.Group();
+    hRibR.position.set(0.07, 0.27, -0.21);
+    const hRibRMesh = new THREE.Mesh(RIG_SHARED.ribbonGeo, RIG_SHARED.goldMat);
+    hRibRMesh.userData.shared = true;
+    hRibRMesh.position.set(0, 0, -0.11);
+    hRibR.add(hRibRMesh);
+    joints.head.add(hRibR);
+    joints.heroRibbonR = hRibR;
   }
 }
 
@@ -254,7 +272,7 @@ function mountPlayerHero() {
 
   // Soft grounded contact shadow (AO disc) directly under the hero
   const shMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.42, 1.02),
+    RIG_SHARED.playerShadowGeo || (RIG_SHARED.playerShadowGeo = new THREE.PlaneGeometry(1.42, 1.02)),
     new THREE.MeshBasicMaterial({
       map: PROC_TEX.shadowDisc,
       transparent: true,

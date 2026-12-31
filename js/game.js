@@ -773,6 +773,7 @@ const toWY = (py, levelH) => (levelH - py) * SCALE;
 
 let appMode = 'play'; // 'play' | 'studio'
 let gameScreen = 'loading'; // 'loading' | 'menu' | 'play'
+let raceCountdown = { active: false, timer: 0, lastBeat: 0, goWindow: 0, rocketUsed: false };
 let selectedHeroId = 'hamster';
 let studioModelId = 'hamster';
 let currentLevelId = 'tutorial-01';
@@ -3305,7 +3306,64 @@ function loadLevel(levelId) {
   gameCamera.position.set(toWX(player.x), toWY(player.y, activeLevel.height) + 2.3, 16.5);
   gameCamera.lookAt(toWX(player.x), toWY(player.y, activeLevel.height) + 1.65, 0);
   updateQuestUI();
-  showToast(`${activeLevel.name}: ${activeLevel.theme}`);
+  if (gameScreen === 'play' && activeLevel.id !== 'home' && dynamicObjects.rival) {
+    startRaceCountdown();
+  } else {
+    resetRaceCountdown();
+    showToast(`${activeLevel.name}: ${activeLevel.theme}`);
+  }
+}
+
+function resetRaceCountdown() {
+  raceCountdown.active = false;
+  raceCountdown.timer = 0;
+  raceCountdown.lastBeat = 0;
+  raceCountdown.goWindow = 0;
+  raceCountdown.rocketUsed = false;
+  const el = document.getElementById('race-countdown');
+  if (el) el.classList.remove('show');
+}
+
+function startRaceCountdown() {
+  raceCountdown.active = true;
+  raceCountdown.timer = 2.1;
+  raceCountdown.lastBeat = 4;
+  raceCountdown.goWindow = 0;
+  raceCountdown.rocketUsed = false;
+  const el = document.getElementById('race-countdown');
+  if (el) el.classList.add('show');
+  updateRaceCountdownUI(3, 'GET READY', false);
+}
+
+function updateRaceCountdownUI(text, sub, isGo) {
+  const numEl = document.getElementById('race-cd-num');
+  const subEl = document.getElementById('race-cd-sub');
+  if (numEl) {
+    numEl.textContent = String(text);
+    numEl.classList.remove('pop', 'go');
+    void numEl.offsetWidth;
+    if (isGo) numEl.classList.add('go');
+    numEl.classList.add('pop');
+  }
+  if (subEl) subEl.textContent = sub;
+}
+
+function tryRocketStartBoost() {
+  if (raceCountdown.rocketUsed) return false;
+  if (raceCountdown.goWindow > 0 || (raceCountdown.active && raceCountdown.timer <= 0.14)) {
+    raceCountdown.rocketUsed = true;
+    raceCountdown.goWindow = 0;
+    const dir = (keys.left && !keys.right) ? -1 : 1;
+    player.vx = dir * 485;
+    player.facing = dir;
+    player.boostTrailTimer = 0.72;
+    spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.35, 0xfde047, 16, 4.2, { additive: true, grav: 1.5, scale0: 1.0, scaleEnd: 0.05, life: 0.55 });
+    spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.55, 'ROCKET START!', 'combo');
+    playTone(587, 0.12, 'triangle', 880, 0.22);
+    triggerHaptic(22);
+    return true;
+  }
+  return false;
 }
 
 function getLevelTasks() {
@@ -3514,6 +3572,14 @@ function triggerVictory() {
   const rewardCoins = beatRival ? 50 : 25;
   acornCoins += rewardCoins;
   SFX.win();
+  if (activeLevel && activeLevel.hole) {
+    const hx = toWX(activeLevel.hole.x);
+    const hy = toWY(activeLevel.hole.y, activeLevel.height) + 0.9;
+    const confettiColors = [0xfde047, 0x4ade80, 0xf43f5e, 0x38bdf8];
+    for (let ci = 0; ci < confettiColors.length; ci++) {
+      spawnBurst(hx + (ci - 1.5) * 0.45, hy + 0.25, confettiColors[ci], 10, 4.6, { grav: 4.2, scale0: 0.85, scaleEnd: 0.08, life: 1.05 });
+    }
+  }
   updateQuestUI();
 
   const order = ['tutorial-01', 'tutorial-02', 'tutorial-03', 'tutorial-04', 'stage-05', 'stage-06', 'stage-07', 'stage-08', 'stage-09', 'home'];
@@ -3600,6 +3666,33 @@ function addCamShake(amount) {
 }
 
 function stepPhysics(dt, time) {
+  // v58: Pre-race 3-2-1-GO! hold gate
+  if (raceCountdown.active) {
+    raceCountdown.timer = Math.max(0, raceCountdown.timer - dt);
+    const beat = Math.ceil(raceCountdown.timer / 0.7);
+    if (beat < raceCountdown.lastBeat && beat >= 1) {
+      raceCountdown.lastBeat = beat;
+      const tones = { 3: 440, 2: 523.25, 1: 659.25 };
+      const subs = { 3: 'GET READY', 2: 'TAP JUMP ON GO!', 1: 'SET...' };
+      updateRaceCountdownUI(beat, subs[beat] || 'SET...', false);
+      playTone(tones[beat] || 440, 0.11, 'sine', tones[beat] || 440, 0.16);
+    }
+    if (raceCountdown.timer <= 0) {
+      raceCountdown.active = false;
+      raceCountdown.goWindow = 0.28;
+      updateRaceCountdownUI('GO!', 'RACE!', true);
+      playTone(880, 0.18, 'triangle', 1046.5, 0.22);
+      setTimeout(() => {
+        const el = document.getElementById('race-countdown');
+        if (el && !raceCountdown.active) el.classList.remove('show');
+      }, 520);
+    }
+    return;
+  }
+  if (raceCountdown.goWindow > 0) {
+    raceCountdown.goWindow = Math.max(0, raceCountdown.goWindow - dt);
+  }
+
   const heroSpec = getActiveHeroSpec();
   const speedMul = heroSpec.speedMul || 1;
   const jumpMul = heroSpec.jumpMul || 1;
@@ -4332,6 +4425,37 @@ function stepPhysics(dt, time) {
           rv.grounded = false;
         }
       }
+      // v58: Rival vine-vault awareness so rival swings smoothly across vine gaps
+      if (!rv.grounded && dynamicObjects.vineAnchor && rv.jumpCd <= 0) {
+        const v = dynamicObjects.vineAnchor;
+        const tipX = v.x + Math.sin(v.angle || 0) * Math.max(90, v.length);
+        const tipY = v.y + Math.cos(v.angle || 0) * Math.max(90, v.length);
+        if (Math.hypot(rv.x - tipX, (rv.y - 24) - tipY) < 58) {
+          rv.vx = (dir || rv.facing || 1) * 380;
+          rv.vy = -440;
+          rv.jumpCd = 0.75;
+          spawnBurst(toWX(tipX), toWY(tipY, activeLevel.height), 0x86efac, 6, 2.2, { grav: 2.0, scale0: 0.55, scaleEnd: 0.05, life: 0.34 });
+        }
+      }
+      // v58: Player Slipstream Drafting behind AI Rival (+16% speed surge + wind streaks)
+      if (!player.levelComplete && !rv.finished && player.facing === rv.facing) {
+        const gapBehind = (rv.x - player.x) * player.facing;
+        const dyDraft = Math.abs(rv.y - player.y);
+        if (gapBehind >= 35 && gapBehind <= 170 && dyDraft <= 55 && Math.abs(player.vx) > 120) {
+          player.vx += player.facing * 240 * dt;
+          player.vx = Math.max(-440, Math.min(440, player.vx));
+          player._draftTimer = (player._draftTimer || 0) + dt;
+          if (player._draftTimer > 0.32) {
+            player._draftTimer = 0;
+            spawnBurst(toWX(player.x - player.facing * 12), toWY(player.y - 20, activeLevel.height), 0x38bdf8, 3, 1.8, { additive: true, grav: 0.4, scale0: 0.48, scaleEnd: 0.04, life: 0.24 });
+            if ((player._draftPopupCd || 0) <= 0) {
+              player._draftPopupCd = 3.6;
+              spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.35, 'SLIPSTREAM!', 'combo');
+            }
+          }
+        }
+      }
+      if ((player._draftPopupCd || 0) > 0) player._draftPopupCd = Math.max(0, player._draftPopupCd - dt);
 
       // Proactive multi-platform lookahead + Roll-Dash straightaways + Wall-Kick climbing
       if (dir !== 0) {
@@ -4538,6 +4662,8 @@ function executeJumpImpulse() {
 
 function performJump() {
   ensureAudio();
+  if (raceCountdown.active) { tryRocketStartBoost(); return; }
+  tryRocketStartBoost();
   const heroSpec = getActiveHeroSpec();
   const jumpMul = heroSpec.jumpMul || 1;
   if (player.grounded || player.coyoteTimer > 0) {
@@ -4573,6 +4699,8 @@ function releaseJump() {
 
 function performRoll() {
   ensureAudio();
+  if (raceCountdown.active) { tryRocketStartBoost(); return; }
+  tryRocketStartBoost();
   if (player.rollCooldown > 0 || player.rolling > 0) {
     player.rollBufferTimer = 0.14;
     return;
@@ -5458,6 +5586,11 @@ function animate(now) {
       const headY = springJ('headY', Math.sin(t * 0.82) * 0.14 * idleW, 14);
       const headZ = springJ('headZ',  sinHead * 0.045 * A.runW - turnBank * 0.30 + Math.sin(t * 1.05) * 0.05 * idleW, 15);
       if (J.head) J.head.rotation.set(headX, headY, headZ);
+      if (J.heroRibbonL || J.heroRibbonR) {
+        const hSpdNorm = Math.min(1.3, Math.hypot(player.vx, player.vy * 0.35) / 280);
+        if (J.heroRibbonL) J.heroRibbonL.rotation.x = -0.14 - hSpdNorm * 0.62 + Math.sin(t * 15) * 0.18;
+        if (J.heroRibbonR) J.heroRibbonR.rotation.x = -0.14 - hSpdNorm * 0.62 + Math.cos(t * 15 + 0.8) * 0.18;
+      }
 
       // 5 & 6. Ears: spring-damped wind drag (lags head by 0.65 rad) + playful idle ear-flick + updraft breeze lift
       const updW = A.updraftW || 0;
@@ -6144,8 +6277,9 @@ function renderMainMenuStages() {
   const starSvgEmpty = '<svg viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
 
   grid.innerHTML = '';
-  for (let i = 0; i < LEVELS.length; i++) {
-    const lvl = LEVELS[i];
+  const levelList = Object.values(LEVELS);
+  for (let i = 0; i < levelList.length; i++) {
+    const lvl = levelList[i];
     const rec = recs[lvl.id];
     const stars = rec ? (rec.stars || 0) : 0;
     if (lvl.id !== 'home') {
@@ -6190,9 +6324,10 @@ function setGameScreen(screen) {
   keys.up = false;
   keys.down = false;
   if (screen === 'menu') {
+    resetRaceCountdown();
     if (appMode !== 'play') setAppMode('play');
     const vm = document.getElementById('victory-modal');
-    if (vm) vm.classList.remove('open');
+    if (vm) { vm.classList.remove('open'); vm.classList.remove('show'); }
     renderMainMenuStages();
     const heroBtns = document.querySelectorAll('#mm-hero-grid .mm-hero-btn');
     heroBtns.forEach((b) => b.classList.toggle('active', b.dataset.hero === selectedHeroId));
@@ -6203,10 +6338,9 @@ function startRaceFromMenu(levelId) {
   const targetId = levelId || currentLevelId || 'tutorial-01';
   const sel = document.getElementById('level-select');
   if (sel) sel.value = targetId;
-  loadLevel(targetId);
   setGameScreen('play');
+  loadLevel(targetId);
   localStorage.setItem('animalia_last_stage', targetId);
-  showToast(`${activeLevel.name}: ${activeLevel.theme}`);
 }
 
 function initMainMenuControls() {
@@ -6247,7 +6381,7 @@ window.onload = async () => {
     selectedHeroId = savedHero;
   }
   const savedStage = localStorage.getItem('animalia_last_stage');
-  const initialStage = (savedStage && LEVELS.some((l) => l.id === savedStage)) ? savedStage : 'tutorial-01';
+  const initialStage = (savedStage && LEVELS[savedStage]) ? savedStage : 'tutorial-01';
 
   await loadAllScultaModels(updateLoadingProgress);
   updateLoadingProgress(88, 'Building live 3D meadow...');
