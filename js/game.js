@@ -3056,6 +3056,15 @@ function loadLevel(levelId) {
   comboState.maxCount = 1;
   comboState.timer = 0;
   questDirty = true;
+  if (typeof HUD_DOM !== 'undefined' && HUD_DOM._state) {
+    HUD_DOM._state.rankFirst = null;
+    HUD_DOM._state.pPct = '';
+    HUD_DOM._state.rPct = '';
+    HUD_DOM._state.fPct = '';
+    HUD_DOM._state.legTxt = '';
+    HUD_DOM._state.jPct = -1;
+    HUD_DOM._state.jMax = null;
+  }
   const timerEl = document.getElementById('timer-num');
   if (timerEl) timerEl.textContent = '00:00.0';
 
@@ -3961,12 +3970,18 @@ function triggerVictory() {
   if (vcEl) vcEl.textContent = `x${comboState.maxCount}`;
   if (pbEl) pbEl.classList.toggle('hidden', !rec.isNewBest);
 
-  const placeTag = hasRival ? (beatRival ? ' — 1st Place!' : ' — 2nd Place') : '';
+  const rvObj = dynamicObjects.rival;
+  const rvName = (rvObj && rvObj.label) ? rvObj.label : 'Rival';
+  const closeWin = beatRival && rvObj && rvObj.hasAcorn;
+  const behindSec = (!beatRival && rvObj && typeof rvObj.finishTime === 'number')
+    ? Math.max(0.1, levelTime - rvObj.finishTime).toFixed(1)
+    : null;
+  const placeTag = hasRival ? (beatRival ? (closeWin ? ' — 1st (Photo Finish!)' : ' — 1st Place!') : ' — 2nd Place') : '';
   document.getElementById('victory-title').textContent = `${activeLevel.name}${placeTag}`;
   document.getElementById('victory-body').textContent = hasRival
     ? (beatRival
-        ? `1st Place Victory! You beat the rival and earned +${rewardCoins} Acorn Coins (+25 Race Bonus)! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
-        : `2nd Place Finish — the rival reached the burrow first (+${rewardCoins} Acorn Coins). Ready for ${nextLvl.name}: ${nextLvl.theme}?`)
+        ? `1st Place Victory! You beat ${rvName}${closeWin ? ' in a thrilling photo finish' : ''} and earned +${rewardCoins} Acorn Coins (+25 Race Bonus)! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
+        : `2nd Place Finish — ${rvName} reached the burrow${behindSec ? ` ${behindSec}s` : ''} ahead (+${rewardCoins} Acorn Coins). Ready for ${nextLvl.name}: ${nextLvl.theme}?`)
     : `You earned +${rewardCoins} Acorn Coins! Ready for ${nextLvl.name}: ${nextLvl.theme}?`;
   document.getElementById('btn-next-level').textContent = `Next: ${nextLvl.theme}`;
   document.getElementById('btn-next-level').dataset.next = nextId;
@@ -4912,8 +4927,9 @@ function stepPhysics(dt, time) {
         }
 
         if (rv.grounded && rv.jumpCd <= 0) {
+          const onShakingCrumble = !!(rv.ridingPlat && rv.ridingPlat.crumble && rv.ridingPlat.crumbleState === 'shaking');
           const needClimb = (goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead;
-          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftOrSpringAhead) {
+          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftOrSpringAhead || onShakingCrumble) {
             rv.vy = (needClimb || boosterAhead) ? -640 : -600;
             rv.grounded = false;
             rv.rolling = 0;
@@ -4971,6 +4987,11 @@ function stepPhysics(dt, time) {
         if (bestFloor.kind === 'spring' && Math.abs(rv.x - (bestFloor.x + bestFloor.w * 0.5)) <= 26) {
           rv.vy = -760;
           rv.grounded = false;
+          for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
+            const tr = dynamicObjects.trampolines[ti];
+            if (tr.platform === bestFloor) { tr.comp = 0.36; tr.vel = -2.0; break; }
+          }
+          spawnBurst(toWX(rv.x), toWY(rv.y, activeLevel.height) + 0.12, 0xc084fc, 5, 2.4, { additive: true, grav: 3.5, scale0: 0.65, scaleEnd: 0.05, life: 0.32 });
         } else {
           rv.vy = 0;
           rv.grounded = true;
@@ -5037,6 +5058,7 @@ function stepPhysics(dt, time) {
         spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, `${rv.label || 'RIVAL'} GOT ACORN!`, 'combo');
       } else if (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 64) {
         rv.finished = true;
+        rv.finishTime = levelTime;
         rv.vx = 0;
         spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, `${rv.label || 'RIVAL'} FINISHED!`, 'spring');
       }
@@ -7171,7 +7193,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.65',
+    version: '1.0.66',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
