@@ -312,11 +312,11 @@ const LEVELS = {
     acorn: { x: 2565, y: 160 },
     checkpoints: [{ x: 1555, y: 275 }],
     coins: [
-      { x: 475, y: 395 }, { x: 565, y: 355 }, { x: 660, y: 325 },
+      { x: 475, y: 395 }, { x: 625, y: 320 }, { x: 680, y: 305 },
       { x: 855, y: 315 }, { x: 1110, y: 315 },
       { x: 1305, y: 340 }, { x: 1305, y: 255 },
       { x: 1935, y: 255 },
-      { x: 2050, y: 245 }, { x: 2135, y: 225 }, { x: 2225, y: 190 },
+      { x: 2045, y: 248 }, { x: 2200, y: 198 }, { x: 2260, y: 176 },
       { x: 2435, y: 155 }
     ],
     jumpTargets: [], farmPlots: []
@@ -817,6 +817,8 @@ const dynamicObjects = {
   crumblePlatforms: [],
   updrafts: [],
   updraftRingsIM: null,
+  updraftStreamsIM: null,
+  rival: null,
   boostRings: [],
   boostRingsIM: null,
   coinsIM: null,
@@ -853,6 +855,9 @@ const player = {
   squashXZ: 1.0,
   squashYVel: 0,
   jumpCutAllowed: false,
+  jumpHoldTime: 0,
+  jumpHoldMax: 0.26,
+  jumpMeterVal: 0,
   prevVx: 0,
   accelX: 0,
   runPhase: 0,
@@ -992,22 +997,78 @@ const sharedIceCrystalMat = new THREE.MeshStandardMaterial({
 sharedIceCrystalMat.userData.shared = true;
 // v44: Shared updraft, coin, and checkpoint resources for O(1) instanced draw calls & zero reload churn
 const sharedUpdraftColGeo = new THREE.CylinderGeometry(0.42, 0.34, 1.0, 12, 1, true);
+// v54: Swirling rising wind-ribbon updrafts (replaces solid glass cylinder with airy wind gusts)
 const sharedUpdraftColMat = new THREE.MeshBasicMaterial({
-  color: 0xbae6fd, transparent: true, opacity: 0.14,
+  color: 0xe0f2fe, transparent: true, opacity: 0.38,
   side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
 });
 sharedUpdraftColMat.userData.shared = true;
-const sharedUpdraftRingGeo = new THREE.TorusGeometry(0.36, 0.045, 6, 16);
+const sharedUpdraftStreamGeo = new THREE.PlaneGeometry(0.11, 1.35, 1, 5);
+{
+  const sp = sharedUpdraftStreamGeo.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    const py = sp.getY(i);
+    sp.setX(i, sp.getX(i) + Math.sin(py * 2.6) * 0.12);
+    sp.setZ(i, Math.cos(py * 2.6) * 0.06);
+  }
+  sharedUpdraftStreamGeo.computeVertexNormals();
+}
+const sharedUpdraftRingGeo = new THREE.TorusGeometry(0.34, 0.022, 6, 20);
 const sharedUpdraftRingMat = new THREE.MeshBasicMaterial({
-  color: 0xe0f2fe, transparent: true, opacity: 0.52,
+  color: 0xf0f9ff, transparent: true, opacity: 0.36,
   depthWrite: false, blending: THREE.AdditiveBlending
 });
 sharedUpdraftRingMat.userData.shared = true;
-const sharedCoinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.065, 14);
+
+// v54: Acorn-emblem stamped 3D Meadow Coin texture
+function createAcornCoinTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  const cx = 128, cy = 128;
+  const g = ctx.createRadialGradient(cx - 28, cy - 28, 12, cx, cy, 124);
+  g.addColorStop(0, '#fef08a');
+  g.addColorStop(0.65, '#f59e0b');
+  g.addColorStop(1, '#b45309');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, 124, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#92400e'; ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.arc(cx, cy, 108, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = '#fef9c3'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, 100, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(cx - 7, 54, 14, 22);
+  ctx.fillStyle = '#92400e';
+  ctx.beginPath();
+  ctx.ellipse(cx, 96, 52, 26, 0, Math.PI, 0, false);
+  ctx.lineTo(cx + 52, 108);
+  ctx.quadraticCurveTo(cx, 120, cx - 52, 108);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#d97706'; ctx.lineWidth = 3;
+  for (let x = -32; x <= 32; x += 16) {
+    ctx.beginPath(); ctx.moveTo(cx + x, 78); ctx.lineTo(cx + x + 10, 106); ctx.stroke();
+  }
+  ctx.fillStyle = '#b45309';
+  ctx.beginPath();
+  ctx.moveTo(cx - 42, 110);
+  ctx.bezierCurveTo(cx - 42, 168, cx - 14, 194, cx, 202);
+  ctx.bezierCurveTo(cx + 14, 194, cx + 42, 168, cx + 42, 110);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(254, 249, 195, 0.55)';
+  ctx.beginPath(); ctx.ellipse(cx - 16, 142, 9, 22, -0.2, 0, Math.PI * 2); ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
+  return tex;
+}
+const sharedCoinFaceTex = createAcornCoinTexture();
+const sharedCoinGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.068, 16);
 sharedCoinGeo.rotateX(Math.PI * 0.5);
 const sharedCoinMat = new THREE.MeshStandardMaterial({
-  color: '#fbbf24', emissive: '#d97706', emissiveIntensity: 0.35,
-  metalness: 0.72, roughness: 0.24
+  color: '#fde047', map: sharedCoinFaceTex, bumpMap: sharedCoinFaceTex, bumpScale: 0.025,
+  emissive: '#d97706', emissiveIntensity: 0.28,
+  metalness: 0.65, roughness: 0.26
 });
 sharedCoinMat.userData.shared = true;
 const sharedCpPostMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85, metalness: 0.05 });
@@ -1026,13 +1087,26 @@ const sharedMushroomCapMat = new THREE.MeshStandardMaterial({
   roughness: 0.62, metalness: 0.04
 });
 sharedMushroomCapMat.userData.shared = true;
-// v47: Shared Air-Dash Boost Star Ring geometry & emissive gold-cyan material (1-draw-call InstancedMesh)
-const sharedBoostRingGeo = new THREE.TorusGeometry(0.62, 0.085, 8, 22);
+// v53: Distinct Aerodynamic Cyan-Cobalt Wind-Jet Booster Gate (hoisted shared geometries & materials; zero gold/coin look)
+const sharedBoostRingGeo = new THREE.TorusGeometry(0.74, 0.068, 8, 8);
+const sharedBoostInnerGeo = new THREE.TorusGeometry(0.60, 0.038, 8, 24);
+const sharedBoostFinGeo = new THREE.BoxGeometry(0.14, 0.34, 0.16);
+const sharedBoostArrowGeo = new THREE.ConeGeometry(0.20, 0.42, 4);
+const sharedBoostFrameMat = new THREE.MeshStandardMaterial({
+  color: '#1e293b', emissive: '#0284c7', emissiveIntensity: 0.25,
+  metalness: 0.72, roughness: 0.28
+});
+sharedBoostFrameMat.userData.shared = true;
 const sharedBoostRingMat = new THREE.MeshStandardMaterial({
-  color: '#fde047', emissive: '#38bdf8', emissiveIntensity: 0.58,
-  metalness: 0.55, roughness: 0.22
+  color: '#38bdf8', emissive: '#22d3ee', emissiveIntensity: 0.92,
+  metalness: 0.35, roughness: 0.18
 });
 sharedBoostRingMat.userData.shared = true;
+const sharedBoostArrowMat = new THREE.MeshStandardMaterial({
+  color: '#e0f2fe', emissive: '#38bdf8', emissiveIntensity: 1.05,
+  metalness: 0.20, roughness: 0.15
+});
+sharedBoostArrowMat.userData.shared = true;
 // v49: Hoist checkpoint lantern, jump-marker & farm-plot geometries/materials to eliminate reload GPU churn
 const sharedCpBaseGeo = new THREE.CylinderGeometry(0.24, 0.30, 0.16, 8);
 const sharedCpPostGeo = new THREE.CylinderGeometry(0.065, 0.085, 1.85, 8);
@@ -1064,7 +1138,7 @@ const sharedStarMat = new THREE.MeshBasicMaterial({
   depthWrite: false, blending: THREE.AdditiveBlending, fog: false
 });
 sharedStarMat.userData.shared = true;
-const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo, sharedCpBaseGeo, sharedCpPostGeo, sharedCpArmGeo, sharedCpBraceGeo, sharedCpChainGeo, sharedCpCapGeo, sharedCpGlassGeo, sharedCpBottomGeo, sharedMarkerOuterGeo, sharedMarkerInnerGeo, sharedMarkerBeaconGeo, sharedFarmSoilGeo, sharedFarmRimGeo, sharedStarGeo]);
+const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGeo, sharedGrassCardGeo, sharedBoltGeo, sharedDripGeo, sharedIceCrystalGeo, sharedUpdraftColGeo, sharedUpdraftStreamGeo, sharedUpdraftRingGeo, sharedCoinGeo, sharedMushroomStemGeo, sharedMushroomCapGeo, sharedBoostRingGeo, sharedBoostInnerGeo, sharedBoostFinGeo, sharedBoostArrowGeo, sharedCpBaseGeo, sharedCpPostGeo, sharedCpArmGeo, sharedCpBraceGeo, sharedCpChainGeo, sharedCpCapGeo, sharedCpGlassGeo, sharedCpBottomGeo, sharedMarkerOuterGeo, sharedMarkerInnerGeo, sharedMarkerBeaconGeo, sharedFarmSoilGeo, sharedFarmRimGeo, sharedStarGeo]);
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
@@ -2659,6 +2733,7 @@ function clearWorld() {
   dynamicObjects.crumblePlatforms = [];
   dynamicObjects.updrafts = [];
   dynamicObjects.updraftRingsIM = null;
+  dynamicObjects.updraftStreamsIM = null;
   dynamicObjects.boostRings = [];
   dynamicObjects.boostRingsIM = null;
   dynamicObjects.mistRibbons = [];
@@ -2666,6 +2741,8 @@ function clearWorld() {
   dynamicObjects.coinsIM = null;
   dynamicObjects.coins = [];
   dynamicObjects.vineMesh = null;
+  dynamicObjects.vineAnchor = null;
+  dynamicObjects.rival = null;
   dynamicObjects.acornMesh = null;
   dynamicObjects.burrowMesh = null;
   dynamicObjects.contactShadow = null;
@@ -2763,12 +2840,13 @@ function loadLevel(levelId) {
     }
   }
 
-  // v44: Build Instanced Rising Meadow Updraft Wind Vents (2 total draw calls: columns + rising rings)
+  // v54: Build Swirling Air-Stream Updraft Wind Gusts (10 rising wind ribbons + 3 thin air wisps per vent, zero solid cylinder)
   const levelUpdrafts = activeLevel.updrafts || [];
   if (levelUpdrafts.length > 0) {
-    const updraftColsIM = new THREE.InstancedMesh(sharedUpdraftColGeo, sharedUpdraftColMat, levelUpdrafts.length);
+    const STREAMS_PER = 10;
+    const updraftStreamsIM = new THREE.InstancedMesh(sharedUpdraftStreamGeo, sharedUpdraftColMat, levelUpdrafts.length * STREAMS_PER);
     const updraftRingsIM = new THREE.InstancedMesh(sharedUpdraftRingGeo, sharedUpdraftRingMat, levelUpdrafts.length * 3);
-    updraftColsIM.frustumCulled = false;
+    updraftStreamsIM.frustumCulled = false;
     updraftRingsIM.frustumCulled = false;
     for (let ui = 0; ui < levelUpdrafts.length; ui++) {
       const ud = levelUpdrafts[ui];
@@ -2776,47 +2854,81 @@ function loadLevel(levelId) {
       const uwy = toWY(ud.y, activeLevel.height);
       const uwW = ud.w * SCALE;
       const uwH = ud.h * SCALE;
-      _tmpObj3D.position.set(uwx, uwy + uwH * 0.5, 0);
-      _tmpObj3D.rotation.set(0, 0, 0);
-      _tmpObj3D.scale.set(uwW, uwH, uwW);
-      _tmpObj3D.updateMatrix();
-      updraftColsIM.setMatrixAt(ui, _tmpObj3D.matrix);
-
+      for (let si = 0; si < STREAMS_PER; si++) {
+        const ang = (si / STREAMS_PER) * Math.PI * 2;
+        const rad = uwW * (0.18 + (si % 3) * 0.14);
+        _tmpObj3D.position.set(uwx + Math.cos(ang) * rad, uwy + (si / STREAMS_PER) * uwH, Math.sin(ang) * rad * 0.55);
+        _tmpObj3D.rotation.set(0, ang, 0);
+        _tmpObj3D.scale.set(1.0, 0.9 + (si % 3) * 0.25, 1.0);
+        _tmpObj3D.updateMatrix();
+        updraftStreamsIM.setMatrixAt(ui * STREAMS_PER + si, _tmpObj3D.matrix);
+      }
       for (let ri = 0; ri < 3; ri++) {
         _tmpObj3D.position.set(uwx, uwy + (ri / 3) * uwH, 0);
         _tmpObj3D.rotation.set(Math.PI * 0.5, 0, ri);
-        _tmpObj3D.scale.set(uwW, uwW, 1);
+        _tmpObj3D.scale.set(uwW * 0.78, uwW * 0.78, 1);
         _tmpObj3D.updateMatrix();
         updraftRingsIM.setMatrixAt(ui * 3 + ri, _tmpObj3D.matrix);
       }
-      dynamicObjects.updrafts.push({ data: ud, uwW, uwH, uwx, uwy });
+      dynamicObjects.updrafts.push({ data: ud, uwW, uwH, uwx, uwy, streamsPer: STREAMS_PER });
     }
-    updraftColsIM.instanceMatrix.needsUpdate = true;
+    updraftStreamsIM.instanceMatrix.needsUpdate = true;
     updraftRingsIM.instanceMatrix.needsUpdate = true;
-    worldGroup.add(updraftColsIM);
+    worldGroup.add(updraftStreamsIM);
     worldGroup.add(updraftRingsIM);
+    dynamicObjects.updraftStreamsIM = updraftStreamsIM;
     dynamicObjects.updraftRingsIM = updraftRingsIM;
   }
 
-  // v47: Build 1-draw-call Instanced Air-Dash Boost Star Rings
+  // v53: Build Directional Wind-Jet Booster Gates (slate aero frame + 4 turbine fins + glowing cyan conduit + animated twin forward arrows)
   const levelBoostRings = activeLevel.boostRings || [];
   if (levelBoostRings.length > 0) {
-    const boostRingsIM = new THREE.InstancedMesh(sharedBoostRingGeo, sharedBoostRingMat, levelBoostRings.length);
-    boostRingsIM.frustumCulled = false;
     for (let bi = 0; bi < levelBoostRings.length; bi++) {
       const br = levelBoostRings[bi];
       const bwx = toWX(br.x);
       const bwy = toWY(br.y, activeLevel.height);
-      _tmpObj3D.position.set(bwx, bwy, 0);
-      _tmpObj3D.rotation.set(0, Math.PI * 0.36, 0);
-      _tmpObj3D.scale.setScalar(1.0);
-      _tmpObj3D.updateMatrix();
-      boostRingsIM.setMatrixAt(bi, _tmpObj3D.matrix);
-      dynamicObjects.boostRings.push({ data: br, wx: bwx, wy: bwy, cooldown: 0, pop: 0, phase: bi * 1.4 });
+      const launchAngle = Math.atan2(-(br.vy || 0), br.vx || 1);
+      const gate = new THREE.Group();
+      gate.position.set(bwx, bwy, 0);
+      gate.rotation.z = launchAngle;
+
+      // Outer octagonal aero-turbine housing (aligned perpendicular to launch axis)
+      const frame = new THREE.Mesh(sharedBoostRingGeo, sharedBoostFrameMat);
+      frame.rotation.y = Math.PI * 0.42;
+      frame.rotation.z = Math.PI / 8;
+      gate.add(frame);
+
+      // Inner glowing cyan wind conduit
+      const inner = new THREE.Mesh(sharedBoostInnerGeo, sharedBoostRingMat);
+      inner.rotation.y = Math.PI * 0.42;
+      gate.add(inner);
+
+      // 4 symmetrical turbine wing-fins around the outer rim
+      for (let fi = 0; fi < 4; fi++) {
+        const a = fi * Math.PI * 0.5 + Math.PI * 0.25;
+        const fin = new THREE.Mesh(sharedBoostFinGeo, sharedBoostFrameMat);
+        fin.position.set(0, Math.sin(a) * 0.84, Math.cos(a) * 0.36);
+        fin.rotation.x = a;
+        gate.add(fin);
+      }
+
+      // Twin animated 3D directional chevron arrows pointing strictly along +X (launchAngle)
+      const chevrons = [];
+      for (let ci = 0; ci < 2; ci++) {
+        const arrow = new THREE.Mesh(sharedBoostArrowGeo, sharedBoostArrowMat);
+        arrow.rotation.z = -Math.PI * 0.5;
+        arrow.position.set(-0.22 + ci * 0.44, 0, 0);
+        gate.add(arrow);
+        chevrons.push(arrow);
+      }
+
+      worldGroup.add(gate);
+      dynamicObjects.boostRings.push({
+        data: br, wx: bwx, wy: bwy, launchAngle,
+        mesh: gate, innerMesh: inner, chevrons,
+        cooldown: 0, pop: 0, phase: bi * 1.4
+      });
     }
-    boostRingsIM.instanceMatrix.needsUpdate = true;
-    worldGroup.add(boostRingsIM);
-    dynamicObjects.boostRingsIM = boostRingsIM;
   }
 
   // v27: Build Handcrafted 3D Meadow Lantern Checkpoint Posts
@@ -3069,6 +3181,44 @@ function loadLevel(levelId) {
   hShad.position.set(toWX(player.x), toWY(player.y, activeLevel.height) + 0.028, 0);
   worldGroup.add(hShad);
   dynamicObjects.heroShadow = hShad;
+
+  // v54: Spawn 3D AI Rival Racer NPC on all race stages (races you to the Golden Acorn & back to the Burrow!)
+  const isRaceStage = Boolean(activeLevel.acorn && (activeLevel.hole || activeLevel.burrow) && activeLevel.id !== 'home');
+  const rankPill = document.getElementById('race-rank-pill');
+  if (isRaceStage) {
+    const rivalHeroId = selectedHeroId === 'fox' ? 'bunny' : 'fox';
+    const rivalGroup = new THREE.Group();
+    const rivalModel = cloneScultaModel(rivalHeroId, 0.94);
+    rivalGroup.add(rivalModel);
+    const markerMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    const markerMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), markerMat);
+    markerMesh.position.set(0, 1.72, 0);
+    rivalGroup.add(markerMesh);
+    const rivalAcorn = cloneScultaModel('acorn', 0.42);
+    rivalAcorn.position.set(0, 0.56, 0.36);
+    rivalAcorn.visible = false;
+    rivalGroup.add(rivalAcorn);
+
+    const startX = Math.max(40, activeLevel.spawn.x - 36);
+    const startY = activeLevel.spawn.y;
+    rivalGroup.position.set(toWX(startX), toWY(startY, activeLevel.height), -0.42);
+    worldGroup.add(rivalGroup);
+
+    dynamicObjects.rival = {
+      id: rivalHeroId,
+      mesh: rivalGroup,
+      model: rivalModel,
+      marker: markerMesh,
+      acornMesh: rivalAcorn,
+      x: startX, y: startY, vx: 0, vy: 0,
+      facing: 1, grounded: true,
+      hasAcorn: false, finished: false,
+      runPhase: 0, jumpCd: 0
+    };
+    if (rankPill) rankPill.style.display = '';
+  } else if (rankPill) {
+    rankPill.style.display = 'none';
+  }
 
   // Mount Sculta Player Hero & snap camera immediately to spawn
   mountPlayerHero();
@@ -3627,16 +3777,29 @@ function stepPhysics(dt, time) {
     grav *= 1.38;
   }
   player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
-  // v43/v46: Rising Meadow Updraft Wind Vents (buoyant sky lift + inUpdraft state for soar pose & steering)
+  // v54: Hold-longer-to-jump-higher continuous boost + live Jump Power Bar tracking
+  if (keys.up && !player.grounded && !player.onVine && player.jumpCutAllowed && player.vy < 0 && player.jumpHoldTime < player.jumpHoldMax) {
+    player.jumpHoldTime = Math.min(player.jumpHoldMax, player.jumpHoldTime + dt);
+    const heroSpecJ = getActiveHeroSpec();
+    player.vy -= 940 * (heroSpecJ.jumpMul || 1) * dt;
+    player.jumpMeterVal = player.jumpHoldTime / player.jumpHoldMax;
+  } else if (!keys.up || player.grounded || player.vy >= 0) {
+    player.jumpMeterVal = Math.max(0, player.jumpMeterVal - dt * 3.8);
+    if (player.grounded) player.jumpHoldTime = 0;
+  }
+
+  // v54: Rising Meadow Updraft Wind Gusts (smoothly lifts player even from standing + swirling air burst)
   player.inUpdraft = false;
   if (dynamicObjects.updrafts.length > 0 && !player.onVine) {
     for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
       const ud = dynamicObjects.updrafts[ui].data;
-      if (player.x >= ud.x && player.x <= ud.x + ud.w && player.y <= ud.y + 12 && player.y >= ud.y - ud.h) {
+      if (player.x >= ud.x - 6 && player.x <= ud.x + ud.w + 6 && player.y <= ud.y + 24 && player.y >= ud.y - ud.h) {
         player.inUpdraft = true;
-        const boost = keys.up ? 1.22 : 1.0;
-        player.vy = Math.max(-440, player.vy - ud.force * boost * dt);
+        const liftBoost = (keys.up ? 1.24 : 1.04) * (player.grounded ? 1.35 : 1.0);
+        if (player.grounded && player.vy >= 0) player.vy = -120;
+        player.vy = Math.max(-470, player.vy - (ud.force + 260) * liftBoost * dt);
         player.grounded = false;
+        player.onPlatform = null;
         player.jumpCutAllowed = false;
         player.exciteTimer = Math.max(player.exciteTimer || 0, 0.25);
         player.earLagVel += 4.5 * dt;
@@ -3646,8 +3809,8 @@ function stepPhysics(dt, time) {
           triggerHaptic(12);
           spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.0, 'UPDRAFT', 'combo');
         }
-        if (Math.random() < dt * 10) {
-          spawnBurst(toWX(player.x + (Math.random() - 0.5) * 32), toWY(player.y, activeLevel.height) + 0.1, 0xe0f2fe, 1, 1.4, { additive: true, grav: -3.2, scale0: 0.5, scaleEnd: 0.05, life: 0.35 });
+        if (Math.random() < dt * 16) {
+          spawnBurst(toWX(player.x + (Math.random() - 0.5) * 40), toWY(player.y, activeLevel.height) + 0.08, 0xe0f2fe, 1, 1.8, { additive: true, grav: -4.2, scale0: 0.55, scaleEnd: 0.04, life: 0.40 });
         }
         break;
       }
@@ -3663,7 +3826,7 @@ function stepPhysics(dt, time) {
       if (bo.cooldown <= 0) {
         const dx = player.x - bo.data.x;
         const dy = pMidY - bo.data.y;
-        if (dx * dx + dy * dy <= 48 * 48) {
+        if (dx * dx + dy * dy <= 36 * 36) {
           bo.cooldown = 1.15;
           bo.pop = 1.0;
           player.vx = bo.data.vx;
@@ -4024,6 +4187,108 @@ function stepPhysics(dt, time) {
 
   // Check Burrow Delivery
   const deliveryHole = activeLevel.hole || activeLevel.burrow;
+  // v54: AI Rival Racer NPC physics & smart platformer pathing
+  if (dynamicObjects.rival && !player.levelComplete) {
+    const rv = dynamicObjects.rival;
+    const goalTarget = rv.hasAcorn ? deliveryHole : activeLevel.acorn;
+    if (goalTarget && !rv.finished) {
+      const dxGoal = goalTarget.x - rv.x;
+      const dir = Math.abs(dxGoal) > 10 ? Math.sign(dxGoal) : 0;
+      if (dir !== 0) rv.facing = dir;
+      const totalDist = Math.max(200, Math.abs((activeLevel.acorn ? activeLevel.acorn.x : 1000) - activeLevel.spawn.x));
+      const pProg = player.hasAcorn
+        ? 1.0 + Math.max(0, 1.0 - Math.abs(player.x - (deliveryHole ? deliveryHole.x : 100)) / totalDist)
+        : Math.max(0, 1.0 - Math.abs(player.x - (activeLevel.acorn ? activeLevel.acorn.x : 1000)) / totalDist);
+      const rProg = rv.hasAcorn
+        ? 1.0 + Math.max(0, 1.0 - Math.abs(rv.x - (deliveryHole ? deliveryHole.x : 100)) / totalDist)
+        : Math.max(0, 1.0 - Math.abs(rv.x - (activeLevel.acorn ? activeLevel.acorn.x : 1000)) / totalDist);
+      const rubber = Math.max(0.76, Math.min(1.16, 0.90 + (pProg - rProg) * 0.42));
+      const targetSpd = dir * 245 * rubber;
+      rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * 8.5);
+      rv.vy = Math.min(780, rv.vy + 1520 * dt);
+      if (rv.jumpCd > 0) rv.jumpCd -= dt;
+
+      for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
+        const ud = dynamicObjects.updrafts[ui].data;
+        if (rv.x >= ud.x - 8 && rv.x <= ud.x + ud.w + 8 && rv.y <= ud.y + 24 && rv.y >= ud.y - ud.h) {
+          rv.vy = Math.max(-440, rv.vy - (ud.force + 320) * dt);
+          rv.grounded = false;
+        }
+      }
+      for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
+        const br = dynamicObjects.boostRings[bi].data;
+        if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 42) {
+          rv.vx = br.vx * 0.92;
+          rv.vy = br.vy * 0.92;
+          rv.grounded = false;
+        }
+      }
+
+      if (rv.grounded && rv.jumpCd <= 0 && dir !== 0) {
+        const probeX = rv.x + dir * 34;
+        let groundAhead = false;
+        let wallAhead = false;
+        for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+          const p = cachedPlatforms[pi];
+          if (p.collapsed) continue;
+          if (probeX >= p.x && probeX <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundAhead = true;
+          if (probeX >= p.x - 6 && probeX <= p.x + p.w + 6 && p.y < rv.y - 16 && p.y + p.h > rv.y - 44) wallAhead = true;
+        }
+        const needClimb = (goalTarget.y < rv.y - 48 && Math.abs(dxGoal) < 220);
+        if (!groundAhead || wallAhead || needClimb) {
+          rv.vy = -595;
+          rv.grounded = false;
+          rv.jumpCd = 0.42;
+        }
+      }
+
+      const prevRY = rv.y;
+      rv.x = Math.max(24, Math.min(activeLevel.width - 24, rv.x + rv.vx * dt));
+      rv.y += rv.vy * dt;
+      rv.grounded = false;
+      for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+        const p = cachedPlatforms[pi];
+        if (p.collapsed) continue;
+        if (rv.x + 15 > p.x && rv.x - 15 < p.x + p.w) {
+          if (rv.vy >= 0 && prevRY <= p.y + 18 && rv.y >= p.y - 0.5) {
+            rv.y = p.y;
+            if (p.kind === 'spring' && Math.abs(rv.x - (p.x + p.w * 0.5)) <= 28) {
+              rv.vy = -760;
+              rv.grounded = false;
+            } else {
+              rv.vy = 0;
+              rv.grounded = true;
+            }
+            break;
+          }
+        }
+      }
+      if (rv.y > activeLevel.height + 120) {
+        rv.x = Math.max(40, Math.min(activeLevel.width - 40, player.x - 90));
+        rv.y = Math.max(80, player.y - 40);
+        rv.vx = 0; rv.vy = 0;
+      }
+      if (!rv.hasAcorn && activeLevel.acorn && Math.hypot(rv.x - activeLevel.acorn.x, (rv.y - 24) - activeLevel.acorn.y) < 58) {
+        rv.hasAcorn = true;
+        if (rv.acornMesh) rv.acornMesh.visible = true;
+        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, 'RIVAL GOT ACORN!', 'combo');
+      } else if (rv.hasAcorn && deliveryHole && Math.hypot(rv.x - deliveryHole.x, rv.y - deliveryHole.y) < 64) {
+        rv.finished = true;
+        rv.vx = 0;
+        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, 'RIVAL FINISHED!', 'spring');
+      }
+
+      const rankPill = document.getElementById('race-rank-pill');
+      const rankNum = document.getElementById('race-rank-num');
+      if (rankPill && rankNum) {
+        const isFirst = !rv.finished && (pProg >= rProg);
+        rankNum.textContent = isFirst ? '1st' : '2nd';
+        rankPill.classList.toggle('rank-1st', isFirst);
+        rankPill.classList.toggle('rank-2nd', !isFirst);
+      }
+    }
+  }
+
   if (deliveryHole && player.hasAcorn && !player.levelComplete) {
     if (Math.hypot(player.x - deliveryHole.x, player.y - deliveryHole.y) < 64) {
       triggerVictory();
@@ -4040,10 +4305,12 @@ function executeJumpImpulse() {
     player.rollAngle = 0;
     player.prevRollAngle = 0;
   }
-  player.vy = PHYS.jumpVel * jumpMul;
+  player.vy = PHYS.jumpVel * 0.84 * jumpMul;
   player.grounded = false;
   player.coyoteTimer = 0;
   player.jumpCutAllowed = true;
+  player.jumpHoldTime = 0;
+  player.jumpMeterVal = 0.14;
   triggerSquash(1.24, 1.8);
   player.earLagVel += 3.2;
   SFX.jump();
@@ -4835,26 +5102,34 @@ function animate(now) {
         let sXZ = player.squashXZ * (1 - (!isMoving && player.grounded ? breathe * 0.28 : 0));
         if (player.emoteTimer > 0) {
           player.emoteTimer = Math.max(0, player.emoteTimer - dt);
-          const eProg = 1 - (player.emoteTimer / 1.60);
+          const eProg = Math.max(0, Math.min(1, 1 - (player.emoteTimer / 1.60)));
+          const env = Math.sin(eProg * Math.PI);
+          const smoothEnv = env * env * (3 - 2 * env);
           if (player.emoteType === 'wow') {
-            rp.rotation.y = eProg * Math.PI * 2;
-            const eb = 1 + Math.sin(eProg * Math.PI * 4) * 0.14;
+            const easeSpin = eProg < 0.5 ? 2 * eProg * eProg : 1 - Math.pow(-2 * eProg + 2, 2) / 2;
+            rp.rotation.y = easeSpin * Math.PI * 2;
+            rp.position.y += Math.sin(eProg * Math.PI) * 0.16;
+            const eb = 1 + Math.sin(eProg * Math.PI * 2) * 0.08 * smoothEnv;
             sY *= eb; sXZ /= Math.sqrt(eb);
           } else if (player.emoteType === 'cheer') {
-            rp.position.y += Math.abs(Math.sin(eProg * Math.PI * 3)) * 0.24;
-            const eb = 1 + Math.sin(eProg * Math.PI * 6) * 0.15;
+            const hop = Math.abs(Math.sin(eProg * Math.PI * 2)) * smoothEnv;
+            rp.position.y += hop * 0.18;
+            const eb = 1 + (hop - 0.35) * 0.11 * smoothEnv;
             sY *= eb; sXZ /= Math.sqrt(eb);
           } else if (player.emoteType === 'love') {
-            rp.rotation.z += Math.sin(eProg * Math.PI * 4) * 0.18;
-            const eb = 1 + Math.sin(eProg * Math.PI * 4) * 0.09;
+            rp.rotation.z += Math.sin(eProg * Math.PI * 2) * 0.14 * smoothEnv;
+            const eb = 1 + Math.sin(eProg * Math.PI * 2) * 0.06 * smoothEnv;
             sY *= eb; sXZ /= Math.sqrt(eb);
           } else if (player.emoteType === 'sleep') {
-            rp.position.y -= 0.08 * Math.sin(eProg * Math.PI);
-            rp.rotation.x += 0.26 * Math.sin(eProg * Math.PI);
-            sY *= 0.90; sXZ *= 1.07;
+            rp.position.y -= 0.07 * smoothEnv;
+            rp.rotation.x += 0.20 * smoothEnv;
+            const breath = Math.sin(eProg * Math.PI * 3) * 0.03 * smoothEnv;
+            sY *= (1 - 0.07 * smoothEnv + breath);
+            sXZ *= (1 + 0.05 * smoothEnv - breath * 0.5);
           } else {
-            rp.position.y += Math.abs(Math.sin(eProg * Math.PI * 4)) * 0.14;
-            const eb = 1 + Math.sin(player.emoteTimer * 22) * 0.14;
+            const hop = Math.abs(Math.sin(eProg * Math.PI * 2)) * smoothEnv;
+            rp.position.y += hop * 0.12;
+            const eb = 1 + Math.sin(eProg * Math.PI * 4) * 0.07 * smoothEnv;
             sY *= eb; sXZ /= Math.sqrt(eb);
           }
         } else {
@@ -5000,13 +5275,13 @@ function animate(now) {
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
 
       if (carryingAcorn) {
-        // Hold the Golden Acorn snugly in front of chest with both paws!
-        const carryBob = Math.sin(player.runPhase * 2) * 0.06 * A.runW + Math.sin(t * 3.2) * 0.03 * idleW;
-        shLT = -0.88 + carryBob;
-        shRT = -0.88 + carryBob;
-        armOutT = -0.22; // hug elbows inward around the acorn
-        elLT = -0.96;
-        elRT = -0.96;
+        // Hold the Golden Acorn tightly cradled against chest with both front paws hugging around it!
+        const carryBob = Math.sin(player.runPhase * 2) * 0.05 * A.runW + Math.sin(t * 3.0) * 0.025 * idleW;
+        shLT = -1.06 + carryBob;
+        shRT = -1.06 + carryBob;
+        armOutT = -0.34;
+        elLT = -1.16;
+        elRT = -1.16;
       } else if (player.plantTimer > 0) {
         // Rapid two-paw digging & patting soil animation!
         const dig = Math.sin(t * 28.0);
@@ -5118,13 +5393,17 @@ function animate(now) {
       const a = dynamicObjects.acornMesh;
       if (player.hasAcorn) {
         if (!a.userData.baseCarryScale) a.userData.baseCarryScale = a.scale.x || 1.0;
-        const holdScale = a.userData.baseCarryScale * 0.72;
+        const holdScale = a.userData.baseCarryScale * 0.58;
         a.scale.setScalar(holdScale);
-        const absVxA = Math.abs(player.vx);
-        const runBob = player.grounded && absVxA > 20 ? Math.abs(Math.sin(player.runPhase)) * 0.06 : Math.sin(t * 3.0) * 0.025;
-        const holdForward = player.facing * 0.36;
-        a.position.set(targetX + holdForward, targetY + 0.48 + runBob, 0.26);
-        a.rotation.set(0.18, player.facing * 0.45, -player.facing * 0.26);
+        const rigYaw = dynamicObjects.playerMesh ? dynamicObjects.playerMesh.rotation.y : (player.facing * Math.PI * 0.42);
+        const rpPitch = dynamicObjects.rollPivot ? dynamicObjects.rollPivot.rotation.x : 0;
+        const rpY = dynamicObjects.rollPivot ? dynamicObjects.rollPivot.position.y : 0.58;
+        const rigBaseY = dynamicObjects.playerMesh ? dynamicObjects.playerMesh.position.y : targetY;
+        const fwdDist = 0.34;
+        const fx = Math.sin(rigYaw) * fwdDist;
+        const fz = Math.cos(rigYaw) * fwdDist;
+        a.position.set(targetX + fx, rigBaseY + rpY - 0.14 - Math.sin(rpPitch) * 0.18, fz);
+        a.rotation.set(0.22 + rpPitch * 0.5, rigYaw, -player.facing * 0.18);
       } else if (activeLevel.acorn) {
         if (a.userData.baseCarryScale) a.scale.setScalar(a.userData.baseCarryScale);
         a.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.25 + Math.sin(t * 3.2) * 0.14, 0);
@@ -5386,35 +5665,92 @@ function animate(now) {
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
+    // v54: Animate swirling air-stream wind gusts (no solid cylinder!)
+    if (dynamicObjects.updraftStreamsIM && dynamicObjects.updrafts.length > 0) {
+      const sIM = dynamicObjects.updraftStreamsIM;
+      for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
+        const uo = dynamicObjects.updrafts[ui];
+        const spCount = uo.streamsPer || 10;
+        for (let si = 0; si < spCount; si++) {
+          const frac = (t * (0.92 + (si % 3) * 0.16) + si / spCount) % 1.0;
+          const swirlAng = (si / spCount) * Math.PI * 2 + t * 2.4 + frac * 3.8;
+          const rad = uo.uwW * (0.14 + (si % 3) * 0.13) * (0.85 + Math.sin(frac * Math.PI) * 0.30);
+          const fadeSc = Math.sin(frac * Math.PI);
+          _tmpObj3D.position.set(
+            uo.uwx + Math.cos(swirlAng) * rad,
+            uo.uwy + frac * uo.uwH,
+            Math.sin(swirlAng) * rad * 0.55
+          );
+          _tmpObj3D.rotation.set(0, swirlAng + Math.PI * 0.5, Math.sin(t * 4 + si) * 0.12);
+          _tmpObj3D.scale.set(0.75 + fadeSc * 0.55, 0.55 + fadeSc * 0.95, 1);
+          _tmpObj3D.updateMatrix();
+          sIM.setMatrixAt(ui * spCount + si, _tmpObj3D.matrix);
+        }
+      }
+      sIM.instanceMatrix.needsUpdate = true;
+    }
     if (dynamicObjects.updraftRingsIM && dynamicObjects.updrafts.length > 0) {
       const rIM = dynamicObjects.updraftRingsIM;
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
         const uo = dynamicObjects.updrafts[ui];
         for (let ri = 0; ri < 3; ri++) {
-          const frac = (t * 0.62 + ri / 3) % 1.0;
-          const sc = uo.uwW * (0.72 + Math.sin(frac * Math.PI) * 0.38);
-          _tmpObj3D.position.set(uo.uwx, uo.uwy + frac * uo.uwH, 0);
-          _tmpObj3D.rotation.set(Math.PI * 0.5, 0, t * 1.4 + ri);
-          _tmpObj3D.scale.set(sc, sc, 1);
+          const frac = (t * 0.78 + ri / 3) % 1.0;
+          const fade = Math.sin(frac * Math.PI);
+          const sc = uo.uwW * (0.55 + fade * 0.42);
+          _tmpObj3D.position.set(uo.uwx + Math.sin(t * 3 + ri) * 0.12, uo.uwy + frac * uo.uwH, 0);
+          _tmpObj3D.rotation.set(Math.PI * 0.5 + Math.sin(t * 2 + ri) * 0.12, 0, t * 2.1 + ri);
+          _tmpObj3D.scale.set(sc, sc, Math.max(0.01, fade));
           _tmpObj3D.updateMatrix();
           rIM.setMatrixAt(ui * 3 + ri, _tmpObj3D.matrix);
         }
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
-    if (dynamicObjects.boostRingsIM && dynamicObjects.boostRings.length > 0) {
-      const bIM = dynamicObjects.boostRingsIM;
+    // v54: Animate 3D AI Rival Racer NPC
+    if (dynamicObjects.rival && dynamicObjects.rival.mesh) {
+      const rv = dynamicObjects.rival;
+      const absRv = Math.abs(rv.vx);
+      if (rv.grounded && absRv > 18) rv.runPhase += absRv * dt * 0.062;
+      const rvBob = rv.grounded && absRv > 18 ? Math.abs(Math.sin(rv.runPhase)) * 0.11 : Math.sin(t * 3.0) * 0.03;
+      rv.mesh.position.set(toWX(rv.x), toWY(rv.y, activeLevel.height) + rvBob, -0.42);
+      const targetYaw = rv.facing >= 0 ? Math.PI * 0.42 : -Math.PI * 0.42;
+      rv.mesh.rotation.y += (targetYaw - rv.mesh.rotation.y) * Math.min(1, dt * 12);
+      if (rv.model) {
+        const stretch = rv.grounded ? (1 + Math.sin(rv.runPhase * 2) * 0.04) : (rv.vy < 0 ? 1.12 : 0.92);
+        rv.model.scale.set(0.94 / Math.sqrt(stretch), 0.94 * stretch, 0.94 / Math.sqrt(stretch));
+        rv.model.rotation.x = rv.grounded ? Math.min(0.16, absRv * 0.00045) : Math.max(-0.18, Math.min(0.18, -rv.vy * 0.00028));
+      }
+      if (rv.marker) {
+        rv.marker.rotation.y = t * 3.0;
+        rv.marker.position.y = 1.72 + Math.sin(t * 4.5) * 0.08;
+      }
+    }
+    // v54: Update live Jump Hold Power Bar
+    const jFill = document.getElementById('jump-meter-fill');
+    const jMeter = document.getElementById('jump-meter');
+    if (jFill && jMeter) {
+      const pct = Math.round(Math.max(0, Math.min(1, player.jumpMeterVal || 0)) * 100);
+      jFill.style.height = pct + '%';
+      jMeter.classList.toggle('max-charge', pct >= 95);
+    }
+    if (dynamicObjects.boostRings.length > 0) {
       for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
         const bo = dynamicObjects.boostRings[bi];
-        const hoverY = bo.wy + Math.sin(t * 2.6 + bo.phase) * 0.14;
-        const sc = 1.0 + Math.sin(bo.pop * Math.PI) * 0.36;
-        _tmpObj3D.position.set(bo.wx, hoverY, 0);
-        _tmpObj3D.rotation.set(Math.sin(t * 1.4 + bo.phase) * 0.10, Math.PI * 0.36 + Math.sin(t * 1.8 + bo.phase) * 0.16, t * 1.6 + bo.phase);
-        _tmpObj3D.scale.setScalar(sc);
-        _tmpObj3D.updateMatrix();
-        bIM.setMatrixAt(bi, _tmpObj3D.matrix);
+        if (!bo.mesh) continue;
+        const hoverY = bo.wy + Math.sin(t * 2.5 + bo.phase) * 0.10;
+        const sc = 1.0 + Math.sin(bo.pop * Math.PI) * 0.32;
+        bo.mesh.position.set(bo.wx, hoverY, 0);
+        bo.mesh.scale.setScalar(sc);
+        if (bo.innerMesh) bo.innerMesh.rotation.x = t * 2.2 + bo.phase;
+        if (bo.chevrons) {
+          for (let ci = 0; ci < bo.chevrons.length; ci++) {
+            const p = ((t * 1.8 + bo.phase + ci * 0.5) % 1.0);
+            bo.chevrons[ci].position.x = -0.34 + p * 0.72;
+            const cSc = 0.65 + Math.sin(p * Math.PI) * 0.45;
+            bo.chevrons[ci].scale.setScalar(cSc);
+          }
+        }
       }
-      bIM.instanceMatrix.needsUpdate = true;
     }
     if (dynamicObjects.starfieldIM && dynamicObjects.starfieldIM.visible && dynamicObjects.stars.length > 0) {
       const sIM = dynamicObjects.starfieldIM;

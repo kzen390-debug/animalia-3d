@@ -26,28 +26,21 @@
   <div id="fx-popup-layer" class="fx-popup-layer" aria-hidden="true"></div>
 </div>
 
-<!-- Liquid Glass Top Navigation Bar -->
+<!-- Clean Player Top HUD (Developer Tools tucked inside Menu) -->
 <header class="top-hud">
   <div class="glass-pill brand-mark">
     <div class="brand-badge">A</div>
     <div>
       <div class="brand-title">Animalia 3D</div>
-      <div class="brand-sub">Sculta + ThreeNode</div>
+      <div class="brand-sub">Meadow Race</div>
     </div>
   </div>
 
-  <nav class="glass-pill nav-tabs" aria-label="View mode">
-    <button id="btn-mode-play" class="tab-btn active" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg> Play Meadow</button>
-    <button id="btn-mode-studio" class="tab-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg> 3D Sculta Studio</button>
-  </nav>
-
   <div class="glass-pill hud-actions">
-    <span id="coin-display" class="coin-counter"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v10"/><path d="M9 10h6"/></svg> <span id="coin-num">0</span> Coins</span>
-    <span id="timer-display" class="timer-pill" title="Level Time"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg> <span id="timer-num">00:00.0</span></span>
-    <button id="btn-shaman" class="icon-btn" type="button" title="Toggle Shaman Mode (Tab)"><svg class="ui-ico" viewBox="0 0 24 24"><path d="m15 4-1 1 5 5 1-1a2.8 2.8 0 0 0-5-5Z"/><path d="m13 6-9 9a2 2 0 0 0 3 3l9-9"/><path d="M4 4h2"/><path d="M5 3v2"/></svg> <span id="shaman-lbl">Shaman: Off</span></button>
-    <button id="btn-restart" class="icon-btn" type="button" title="Restart Level (R)"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Restart</button>
-    <button id="btn-mute" class="icon-btn" type="button" title="Toggle Sound"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg> <span id="mute-lbl">SFX On</span></button>
-    <button id="btn-game-menu" class="icon-btn menu-trigger-btn" type="button" title="Game Menu &amp; Graphics Options" aria-label="Game Menu"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg> <span>Menu</span></button>
+    <span id="race-rank-pill" class="race-rank-pill rank-1st" title="Race Position"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg> <span id="race-rank-num">1st</span></span>
+    <span id="coin-display" class="coin-counter" title="Acorn Coins"><svg class="ui-ico acorn-coin-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#fde047" stroke="#b45309" stroke-width="1.6"/><path d="M12 5.2c.6 0 1 .4 1 1v.6h-2v-.6c0-.6.4-1 1-1Z" fill="#78350f"/><path d="M7.5 9.8c0-1.9 2-3.1 4.5-3.1s4.5 1.2 4.5 3.1c0 .7-.5 1.1-1.2 1.1H8.7c-.7 0-1.2-.4-1.2-1.1Z" fill="#92400e"/><path d="M8.6 11h6.8c-.2 3.4-1.6 5.8-3.4 6.7-1.8-.9-3.2-3.3-3.4-6.7Z" fill="#d97706"/></svg> <span id="coin-num">0</span></span>
+    <span id="timer-display" class="timer-pill" title="Race Time"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg> <span id="timer-num">00:00.0</span></span>
+    <button id="btn-game-menu" class="icon-btn menu-trigger-btn" type="button" title="Game Menu &amp; Developer Tools" aria-label="Game Menu"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg> <span>Menu</span></button>
   </div>
 </header>
 
@@ -63,7 +56,7 @@
 </aside>
 
 <!-- Play Mode: Level Switcher -->
-<div id="level-strip" class="level-strip">
+<div id="level-strip" class="level-strip dev-hidden">
   <select id="level-select" class="level-select" aria-label="Select Level">
     <option value="tutorial-01">Tutorial 01 — First Jump</option>
     <option value="tutorial-02">Tutorial 02 — Meadow Discovery</option>
@@ -89,6 +82,10 @@
   <div id="context-bar" class="control-cluster emote-bar"></div>
 
   <div class="control-cluster jump-cluster">
+    <div id="jump-meter" class="jump-meter" aria-hidden="true" title="Hold Jump longer to jump higher">
+      <div class="jump-meter-track"><div id="jump-meter-fill" class="jump-meter-fill"></div></div>
+      <span class="jump-meter-lbl">HOLD</span>
+    </div>
     <button id="pad-jump" class="pad-btn jump-btn" type="button" aria-label="Jump"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg><span>Jump</span></button>
   </div>
 </div>
@@ -201,25 +198,40 @@
       </button>
     </div>
 
-    <div class="menu-section">
-      <div class="menu-label"><span>Jump to Stage</span></div>
-      <div class="menu-stage-row">
-        <button class="menu-stage-btn" data-lvl="tutorial-01" type="button">01</button>
-        <button class="menu-stage-btn" data-lvl="tutorial-02" type="button">02</button>
-        <button class="menu-stage-btn" data-lvl="tutorial-03" type="button">03</button>
-        <button class="menu-stage-btn" data-lvl="tutorial-04" type="button">04</button>
-        <button class="menu-stage-btn" data-lvl="stage-05" type="button">05</button>
-        <button class="menu-stage-btn" data-lvl="stage-06" type="button">06</button>
-        <button class="menu-stage-btn" data-lvl="stage-07" type="button">07</button>
-        <button class="menu-stage-btn" data-lvl="stage-08" type="button">08</button>
-        <button class="menu-stage-btn" data-lvl="stage-09" type="button">09</button>
-        <button class="menu-stage-btn" data-lvl="home" type="button">Home</button>
+    <details class="menu-section dev-tools-drawer">
+      <summary class="dev-tools-summary">
+        <span>Developer &amp; Debug Tools</span>
+        <span class="menu-badge">Pre-Release</span>
+      </summary>
+      <div class="dev-tools-body">
+        <div class="dev-btn-row">
+          <button id="btn-mode-play" class="tab-btn active" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg> Play Meadow</button>
+          <button id="btn-mode-studio" class="tab-btn" type="button"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg> 3D Sculta Studio</button>
+        </div>
+        <div class="dev-btn-row">
+          <button id="btn-shaman" class="icon-btn" type="button" title="Toggle Shaman Mode (Tab)"><svg class="ui-ico" viewBox="0 0 24 24"><path d="m15 4-1 1 5 5 1-1a2.8 2.8 0 0 0-5-5Z"/><path d="m13 6-9 9a2 2 0 0 0 3 3l9-9"/></svg> <span id="shaman-lbl">Shaman: Off</span></button>
+          <button id="btn-restart" class="icon-btn" type="button" title="Restart Level (R)"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Restart</button>
+          <button id="btn-mute" class="icon-btn" type="button" title="Toggle Sound"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg> <span id="mute-lbl">SFX On</span></button>
+        </div>
+        <div class="menu-label" style="margin-top:8px;"><span>Jump to Stage</span></div>
+        <div class="menu-stage-row">
+          <button class="menu-stage-btn" data-lvl="tutorial-01" type="button">01</button>
+          <button class="menu-stage-btn" data-lvl="tutorial-02" type="button">02</button>
+          <button class="menu-stage-btn" data-lvl="tutorial-03" type="button">03</button>
+          <button class="menu-stage-btn" data-lvl="tutorial-04" type="button">04</button>
+          <button class="menu-stage-btn" data-lvl="stage-05" type="button">05</button>
+          <button class="menu-stage-btn" data-lvl="stage-06" type="button">06</button>
+          <button class="menu-stage-btn" data-lvl="stage-07" type="button">07</button>
+          <button class="menu-stage-btn" data-lvl="stage-08" type="button">08</button>
+          <button class="menu-stage-btn" data-lvl="stage-09" type="button">09</button>
+          <button class="menu-stage-btn" data-lvl="home" type="button">Home</button>
+        </div>
       </div>
-    </div>
+    </details>
 
     <div class="menu-section menu-update-row">
       <div class="menu-update-info">
-        <span id="menu-version-badge" class="menu-badge">v1.0.52</span>
+        <span id="menu-version-badge" class="menu-badge">v1.0.54</span>
         <span id="menu-update-status" class="menu-update-status">Cloudflare Updater Ready</span>
       </div>
       <button id="btn-menu-check-update" class="menu-update-btn" type="button">Check Updates</button>

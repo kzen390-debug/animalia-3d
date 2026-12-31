@@ -1505,3 +1505,51 @@
   color: #15803d;
   text-align: center;
 }
+
+/* v54: Clean Player HUD, Race Rank Pill, Jump Hold Power Meter & Collapsible Developer Tools */
+.dev-hidden { display: none !important; }
+.acorn-coin-ico { width: 18px; height: 18px; stroke: none; flex-shrink: 0; }
+.race-rank-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 10px; border-radius: 999px;
+  font-family: 'Fredoka', sans-serif; font-size: 13px; font-weight: 700;
+  letter-spacing: 0.02em; transition: background 0.2s, color 0.2s, transform 0.2s;
+}
+.race-rank-pill.rank-1st { background: linear-gradient(135deg, #fef08a, #f59e0b); color: #78350f; box-shadow: 0 2px 8px rgba(245,158,11,0.35); }
+.race-rank-pill.rank-2nd { background: linear-gradient(135deg, #e2e8f0, #94a3b8); color: #1e293b; box-shadow: 0 2px 6px rgba(100,116,139,0.28); }
+.jump-cluster { display: flex; align-items: center; gap: 8px; }
+.jump-meter {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 6px 5px; border-radius: 14px;
+  background: rgba(15, 23, 42, 0.55); border: 1.5px solid rgba(255,255,255,0.28);
+  backdrop-filter: blur(8px);
+}
+.jump-meter-track {
+  width: 10px; height: 52px; border-radius: 999px;
+  background: rgba(255,255,255,0.18); overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
+.jump-meter-fill {
+  width: 100%; height: 0%; border-radius: 999px;
+  background: linear-gradient(0deg, #22c55e, #86efac 60%, #fde047);
+  transition: height 0.04s linear;
+}
+.jump-meter.max-charge .jump-meter-fill {
+  box-shadow: 0 0 10px #fde047;
+  background: linear-gradient(0deg, #10b981, #fde047);
+}
+.jump-meter-lbl {
+  font-size: 8px; font-weight: 800; letter-spacing: 0.06em; color: #f8fafc; opacity: 0.9;
+}
+.dev-tools-drawer {
+  border: 1.5px solid rgba(15,23,42,0.10); border-radius: 14px;
+  background: rgba(248,250,252,0.72); padding: 8px 10px;
+}
+.dev-tools-summary {
+  display: flex; align-items: center; justify-content: space-between;
+  cursor: pointer; font-weight: 700; font-size: 13px; color: #1e293b; list-style: none;
+}
+.dev-tools-summary::-webkit-details-marker { display: none; }
+.dev-tools-body { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.dev-btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.dev-btn-row .tab-btn, .dev-btn-row .icon-btn { flex: 1 1 auto; justify-content: center; font-size: 12px; padding: 7px 10px; }
