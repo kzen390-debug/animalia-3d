@@ -4044,15 +4044,25 @@ function triggerVictory() {
 
   const rvObj = dynamicObjects.rival;
   const rvName = (rvObj && rvObj.label) ? rvObj.label : 'Rival';
-  const closeWin = beatRival && rvObj && rvObj.hasAcorn;
+  const vHole = activeLevel.hole || activeLevel.burrow || activeLevel.spawn;
+  const vAcorn = activeLevel.acorn;
+  let aheadM = null;
+  if (beatRival && rvObj && vHole) {
+    const remPx = rvObj.hasAcorn
+      ? Math.hypot(rvObj.x - vHole.x, rvObj.y - vHole.y)
+      : ((vAcorn ? Math.hypot(rvObj.x - vAcorn.x, rvObj.y - vAcorn.y) : 0) + (vAcorn ? Math.hypot(vHole.x - vAcorn.x, vHole.y - vAcorn.y) : 0));
+    aheadM = Math.max(1, Math.round(remPx * SCALE));
+  }
+  const closeWin = beatRival && rvObj && rvObj.hasAcorn && (aheadM === null || aheadM <= 14);
   const behindSec = (!beatRival && rvObj && typeof rvObj.finishTime === 'number')
     ? Math.max(0.1, levelTime - rvObj.finishTime).toFixed(1)
     : null;
   const placeTag = hasRival ? (beatRival ? (closeWin ? ' — 1st (Photo Finish!)' : ' — 1st Place!') : ' — 2nd Place') : '';
+  const marginTxt = aheadM !== null ? ` by ${aheadM}m` : '';
   document.getElementById('victory-title').textContent = `${activeLevel.name}${placeTag}`;
   document.getElementById('victory-body').textContent = hasRival
     ? (beatRival
-        ? `1st Place Victory! You beat ${rvName}${closeWin ? ' in a thrilling photo finish' : ''} and earned +${rewardCoins} Acorn Coins (+25 Race Bonus)! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
+        ? `1st Place Victory! You beat ${rvName}${marginTxt}${closeWin ? ' in a thrilling photo finish' : ''} and earned +${rewardCoins} Acorn Coins (+25 Race Bonus)! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
         : `2nd Place Finish — ${rvName} reached the burrow${behindSec ? ` ${behindSec}s` : ''} ahead (+${rewardCoins} Acorn Coins). Ready for ${nextLvl.name}: ${nextLvl.theme}?`)
     : `You earned +${rewardCoins} Acorn Coins! Ready for ${nextLvl.name}: ${nextLvl.theme}?`;
   document.getElementById('btn-next-level').textContent = `Next: ${nextLvl.theme}`;
@@ -4926,9 +4936,13 @@ function stepPhysics(dt, time) {
 
       const rubber = Math.max(0.78, Math.min(1.22, 0.92 + (pProg - rProg) * 0.46));
       const finalSprint = (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 340 && Math.abs(pProg - rProg) < 0.28) ? 1.09 : 1.0;
-      const baseSpd = rv.rolling > 0 ? (375 * (rv.speedMul || 1)) : (252 * rubber * (rv.speedMul || 1) * finalSprint);
+      // v1.0.82: Surface-aware rival speed/traction (ice glide, sticky chocolate) & booster-gate arc preservation
+      const surfKind = (rv.grounded && rv.ridingPlat) ? rv.ridingPlat.kind : '';
+      const surfSpdMul = surfKind === 'ice' ? 1.07 : (surfKind === 'chocolate' ? 0.86 : 1.0);
+      const baseSpd = rv.rolling > 0 ? (375 * (rv.speedMul || 1)) : (252 * rubber * (rv.speedMul || 1) * finalSprint * surfSpdMul);
       const targetSpd = dir * baseSpd;
-      rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * (rv.rolling > 0 ? 12 : 8.5));
+      const steerRate = rv.boostCd > 0.12 ? 1.4 : (rv.rolling > 0 ? 12 : (surfKind === 'ice' ? 3.8 : (surfKind === 'chocolate' ? 11.0 : 8.5)));
+      rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * steerRate);
       rv.vy = Math.min(780, rv.vy + 1520 * dt);
 
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
@@ -5011,7 +5025,8 @@ function stepPhysics(dt, time) {
         for (let pi = 0; pi < cachedPlatforms.length; pi++) {
           const p = cachedPlatforms[pi];
           if (p.collapsed) continue;
-          if (probeNear >= p.x && probeNear <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundNear = true;
+          const crumbleUnsafe = !!(p.crumble && p.crumbleState === 'shaking' && p.crumbleTimer < 0.28);
+          if (!crumbleUnsafe && probeNear >= p.x && probeNear <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundNear = true;
           if (probeFar >= p.x && probeFar <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundFar = true;
           if (probeNear >= p.x - 6 && probeNear <= p.x + p.w + 6 && p.y < rv.y - 16 && p.y + p.h > rv.y - 46) wallAhead = true;
           if (probeFar >= p.x && probeFar <= p.x + p.w && p.y < rv.y - 34 && p.y > rv.y - 155) higherPlatAhead = true;
@@ -5091,8 +5106,9 @@ function stepPhysics(dt, time) {
 
         if (rv.grounded && rv.jumpCd <= 0 && !(waitForFerry && rv.ferryWait < 0.65)) {
           const onShakingCrumble = !!(rv.ridingPlat && rv.ridingPlat.crumble && rv.ridingPlat.crumbleState === 'shaking');
+          const onStickyChoc = !!(rv.ridingPlat && rv.ridingPlat.kind === 'chocolate' && groundFar && Math.abs(dxGoal) > 95);
           const needClimb = !flatSpringAhead && ((goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead);
-          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftAhead || elevatedSpringAhead || vineAhead || onShakingCrumble) {
+          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftAhead || elevatedSpringAhead || vineAhead || onShakingCrumble || onStickyChoc) {
             // v70: Inherit 55% of horizontal moving-platform velocity on rival ferry leaps
             if (rv.ridingPlat && rv.ridingPlat.dx) {
               const rPlatVx = Math.max(-240, Math.min(240, rv.ridingPlat.dx / _lastStepDt));
@@ -5173,6 +5189,11 @@ function stepPhysics(dt, time) {
           rv.vy = 0;
           rv.grounded = true;
           rv.ridingPlat = bestFloor;
+          if (bestFloor.crumble && bestFloor.crumbleState === 'solid') {
+            bestFloor.crumbleState = 'shaking';
+            bestFloor.crumbleTimer = 0.65;
+            spawnBurst(toWX(rv.x), toWY(bestFloor.y, activeLevel.height) + 0.08, 0xd6b083, 4, 1.5, { grav: 4.5, scale0: 0.45, scaleEnd: 0.05, life: 0.28 });
+          }
           if (!bestFloor.crumble && !bestFloor.collapsed && bestFloor.w >= 40) {
             rv.lastSafeX = Math.max(bestFloor.x + 18, Math.min(bestFloor.x + bestFloor.w - 18, rv.x));
             rv.lastSafeY = bestFloor.y;
@@ -5279,7 +5300,9 @@ function stepPhysics(dt, time) {
       const pStr = Math.max(0, Math.min(100, (pProg <= 1 ? pProg : 2.0 - pProg) * 100)).toFixed(1) + '%';
       const rStr = Math.max(0, Math.min(100, (rProg <= 1 ? rProg : 2.0 - rProg) * 100)).toFixed(1) + '%';
       const fStr = Math.max(0, Math.min(100, (pProg * 0.5) * 100)).toFixed(1) + '%';
-      const legTxt = player.hasAcorn ? 'Return!' : 'To Acorn';
+      const gapM = Math.round(((pProg - rProg) * (leg1Dist + leg2Dist) * 0.5) * SCALE);
+      const gapTag = rv.finished ? ' · 2ND' : (gapM > 0 ? ` · +${gapM}m` : (gapM < 0 ? ` · ${gapM}m` : ' · EVEN'));
+      const legTxt = (player.hasAcorn ? 'Return!' : 'To Acorn') + gapTag;
       if (hs.pPct !== pStr) { hs.pPct = pStr; pDot.style.left = pStr; }
       if (hs.rPct !== rStr) { hs.rPct = rStr; rDot.style.left = rStr; }
       if (hs.pAcorn !== !!player.hasAcorn) { hs.pAcorn = !!player.hasAcorn; pDot.classList.toggle('has-acorn', hs.pAcorn); }
@@ -7516,7 +7539,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.81',
+    version: '1.0.82',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
