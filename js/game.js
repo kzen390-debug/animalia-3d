@@ -6411,16 +6411,18 @@ function animate(now) {
       if (J.kneeL) J.kneeL.rotation.x = kneeL;
       if (J.kneeR) J.kneeR.rotation.x = kneeR;
 
-      // Natural Synchronized 2.5D Eye Blink (scales centered eyeL/eyeR pivots in place — zero scale drift!)
-      const emoteEyeY = (player.emoteTimer > 0 && player.emoteType === 'sleep') ? Math.min(eyeOpenY, 0.28) : eyeOpenY;
+      // v1.0.80: Expressive 2.5D Eye Blink + Thrill Alertness (scales centered eyeL/eyeR pivots in place)
+      const exciteAlert = (player.exciteTimer > 0 && eyeOpenY > 0.7) ? 1.12 : 1.0;
+      const emoteEyeY = (player.emoteTimer > 0 && player.emoteType === 'sleep') ? Math.min(eyeOpenY, 0.28) : (eyeOpenY * exciteAlert);
       if (J.eyeL) J.eyeL.scale.set(1, emoteEyeY, 1);
       if (J.eyeR) J.eyeR.scale.set(1, emoteEyeY, 1);
 
-      // 15. Tail: rhythmic wag & mid-air counterbalance
-      const wagFreq = 3.8 + A.runW * 9.5 + A.rollW * 12;
-      const wagAmp = 0.11 + A.runW * 0.19;
-      const tailY = springJ('tailY', Math.sin(t * wagFreq) * wagAmp, 15);
-      const tailX = springJ('tailX', -0.18 * A.runW + 0.28 * A.airW + 0.15 * A.landCushion, 14);
+      // 15. Tail: joyful acorn-carry wag, updraft flutter lift, streamlined boost trail & mid-air counterbalance
+      const acornJoy = player.hasAcorn ? 1 : 0;
+      const wagFreq = 3.8 + A.runW * 9.5 + A.rollW * 12 + acornJoy * 3.5 + updW * 5.0;
+      const wagAmp = 0.11 + A.runW * 0.19 + acornJoy * 0.09 + updW * 0.12 - boostW * 0.08;
+      const tailY = springJ('tailY', Math.sin(t * wagFreq) * Math.max(0.04, wagAmp), 15);
+      const tailX = springJ('tailX', -0.18 * A.runW + 0.28 * A.airW + 0.15 * A.landCushion + updW * 0.42 - boostW * 0.36, 14);
       if (J.tail) J.tail.rotation.set(tailX, tailY, 0);
 
       // Grounded contact shadow with smooth quadratic height falloff & squashXZ coupling
@@ -6464,18 +6466,25 @@ function animate(now) {
     if (dynamicObjects.acornMesh) {
       const a = dynamicObjects.acornMesh;
       if (player.hasAcorn) {
+        // v1.0.80: Roll-tucked Golden Acorn carry + Leg-2 sprint sparkle glint
         if (!a.userData.baseCarryScale) a.userData.baseCarryScale = a.scale.x || 1.0;
-        const holdScale = a.userData.baseCarryScale * 0.58;
+        const rollingCarry = player.rolling > 0;
+        const holdScale = a.userData.baseCarryScale * (rollingCarry ? 0.48 : 0.58);
         a.scale.setScalar(holdScale);
         const rigYaw = dynamicObjects.playerMesh ? dynamicObjects.playerMesh.rotation.y : (player.facing * Math.PI * 0.42);
         const rpPitch = dynamicObjects.rollPivot ? dynamicObjects.rollPivot.rotation.x : 0;
         const rpY = dynamicObjects.rollPivot ? dynamicObjects.rollPivot.position.y : 0.58;
         const rigBaseY = dynamicObjects.playerMesh ? dynamicObjects.playerMesh.position.y : targetY;
-        const fwdDist = 0.34;
+        const fwdDist = rollingCarry ? 0.14 : 0.34;
         const fx = Math.sin(rigYaw) * fwdDist;
         const fz = Math.cos(rigYaw) * fwdDist;
-        a.position.set(targetX + fx, rigBaseY + rpY - 0.14 - Math.sin(rpPitch) * 0.18, fz);
-        a.rotation.set(0.22 + rpPitch * 0.5, rigYaw, -player.facing * 0.18);
+        a.position.set(targetX + fx, rigBaseY + rpY - (rollingCarry ? 0.04 : 0.14) - Math.sin(rpPitch) * (rollingCarry ? 0.08 : 0.18), fz);
+        a.rotation.set(0.22 + rpPitch * (rollingCarry ? 0.9 : 0.5), rigYaw, -player.facing * 0.18);
+        player._acornSparkleT = (player._acornSparkleT || 0) - dt;
+        if (player._acornSparkleT <= 0 && (Math.abs(player.vx) > 150 || !player.grounded)) {
+          player._acornSparkleT = 0.22;
+          spawnBurst(a.position.x, a.position.y + 0.05, 0xfde047, 1, 0.85, { additive: true, grav: -0.6, scale0: 0.42, scaleEnd: 0.04, life: 0.34 });
+        }
       } else if (activeLevel.acorn) {
         if (a.userData.baseCarryScale) a.scale.setScalar(a.userData.baseCarryScale);
         a.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.25 + Math.sin(t * 3.2) * 0.14, 0);
@@ -6499,9 +6508,16 @@ function animate(now) {
         : Math.sin(t * 2.0) * 0.14;
     }
 
-    // v27: Animate Meadow Lantern Checkpoints (pendulum swing + warm ember pulse)
+    // v27 + v1.0.80: Animate Meadow Lantern Checkpoints (pendulum swing + racer slipstream wake + ember pulse)
+    const rvWake = dynamicObjects.rival;
     for (let ci = 0; ci < dynamicObjects.checkpoints.length; ci++) {
       const cp = dynamicObjects.checkpoints[ci];
+      if (Math.abs(player.vx) > 140 && Math.hypot(player.x - cp.data.x, (player.y - 24) - (cp.data.y - 24)) < 64) {
+        cp.swingVel = Math.max(-5.5, Math.min(5.5, cp.swingVel + Math.sign(player.vx) * 6.5 * dt));
+      }
+      if (rvWake && Math.abs(rvWake.vx) > 140 && Math.hypot(rvWake.x - cp.data.x, (rvWake.y - 24) - (cp.data.y - 24)) < 64) {
+        cp.swingVel = Math.max(-5.5, Math.min(5.5, cp.swingVel + Math.sign(rvWake.vx) * 5.2 * dt));
+      }
       const springAcc = -22.0 * cp.swingAngle - 3.6 * cp.swingVel;
       cp.swingVel += springAcc * dt;
       cp.swingAngle += cp.swingVel * dt;
@@ -6519,15 +6535,20 @@ function animate(now) {
       }
     }
 
-    // v31: Spin & bob instanced collectible meadow coins (1 draw call)
+    // v31 + v1.0.80: Spin, bob & proximity-gleam pulse instanced collectible meadow coins (1 draw call)
     if (dynamicObjects.coinsIM && dynamicObjects.coins.length > 0) {
       const coinIM = dynamicObjects.coinsIM;
+      const pCoinWX = toWX(player.x);
+      const pCoinWY = toWY(player.y - 24, activeLevel.height);
       for (let ci = 0; ci < dynamicObjects.coins.length; ci++) {
         const coin = dynamicObjects.coins[ci];
         if (coin.collected) continue;
-        _tmpObj3D.position.set(coin.wx, coin.wy + Math.sin(t * 3.4 + coin.phase) * 0.11, 0);
-        _tmpObj3D.rotation.set(0, t * 2.6 + coin.phase, 0);
-        _tmpObj3D.scale.setScalar(1.0);
+        const cDist = Math.hypot(pCoinWX - coin.wx, pCoinWY - coin.wy);
+        const cProx = cDist < 2.6 ? (1 - cDist / 2.6) : 0;
+        const cScale = 1.0 + cProx * 0.22;
+        _tmpObj3D.position.set(coin.wx, coin.wy + Math.sin(t * 3.4 + coin.phase) * (0.11 + cProx * 0.05), 0);
+        _tmpObj3D.rotation.set(0, t * 2.6 + coin.phase + cProx * 0.9, 0);
+        _tmpObj3D.scale.setScalar(cScale);
         _tmpObj3D.updateMatrix();
         coinIM.setMatrixAt(ci, _tmpObj3D.matrix);
       }
@@ -7488,7 +7509,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.79',
+    version: '1.0.80',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
