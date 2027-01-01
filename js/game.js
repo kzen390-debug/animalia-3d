@@ -6485,10 +6485,13 @@ function animate(now) {
       const _cdCrouch = (raceCountdown && raceCountdown.active && raceCountdown.timer > 0) ? Math.min(1, (3.6 - raceCountdown.timer) * 0.65) : 0;
       // v1.0.88: Curious Down-Peek crouch & downward gaze articulation synced to camPeekY
       const peekW = Math.min(1, Math.max(0, -(player.camPeekY || 0) / 1.4)) * idleW;
+      // v1.0.92: Aerodynamic Fast-Fall dive tuck & Wall-Slide outward head glance
+      const fastFallW = (keys.down && !player.grounded && !player.onVine && player.wallDir === 0 && player.vy > 90) ? Math.min(1, (player.vy - 90) / 220) : 0;
+      const wallLookY = -(A.wallW || 0) * (player.wallDir || 0);
 
       // 1. Pelvis: true Contact->Down->Passing->Up vertical bounce (drops sharpest right after contact!) + turn banking
       const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW * _spHeadBob - A.landCushion * 0.09 - _cdCrouch * 0.11 - peekW * 0.085 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
-      const pelvX = springJ('pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + peekW * 0.24 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
+      const pelvX = springJ('pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + peekW * 0.24 + fastFallW * 0.20 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
       const pelvY = springJ('pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
       const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 - (A.wallW || 0) * player.wallDir * 0.16 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
       if (J.pelvis) {
@@ -6498,19 +6501,19 @@ function animate(now) {
 
       // 2. Chest: overlapping counter-twist (lags pelvis by 0.28 rad), rhythmic breathing, & proud jump arch
       const breath = Math.sin(t * 2.4) * 0.042 * idleW;
-      const chestX = springJ('chestX', breath + peekW * 0.16 + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
+      const chestX = springJ('chestX', breath + peekW * 0.16 + fastFallW * 0.26 + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
       const chestY = springJ('chestY',  sinChest * 0.26 * A.runW + Math.sin(t * 0.85) * 0.055 * idleW, 36);
       const chestZ = springJ('chestZ', -sinChest * 0.065 * A.runW + turnBank * 0.35 - Math.sin(t * 1.15) * 0.022 * idleW, 19);
       if (J.chest) J.chest.rotation.set(chestX, chestY, chestZ);
 
       // 3. Neck: leads gaze turns & counter-stabilizes torso pitch
-      const neckX = springJ('neckX', -A.runW * 0.15 + peekW * 0.14 + A.rollW * 0.12 - A.landCushion * 0.14 + A.skidW * 0.14 + riseW * 0.10 - fallW * 0.08, 20);
-      const neckY = springJ('neckY', Math.sin(t * 0.82 + 0.35) * 0.075 * idleW - sinHead * 0.06 * A.runW, 16);
+      const neckX = springJ('neckX', -A.runW * 0.15 + peekW * 0.14 + fastFallW * 0.12 + A.rollW * 0.12 - A.landCushion * 0.14 + A.skidW * 0.14 + riseW * 0.10 - fallW * 0.08, 20);
+      const neckY = springJ('neckY', Math.sin(t * 0.82 + 0.35) * 0.075 * idleW - sinHead * 0.06 * A.runW + wallLookY * 0.28, 16);
       if (J.neck) J.neck.rotation.set(neckX, neckY, 0);
 
       // 4. Head: overlapping follow-through (lags chest by 0.45 rad), level horizon lock, curious idle look-around
-      const headX = springJ('headX', -A.runW * (0.13 + Math.cos(2 * pL - 1.0) * 0.04) + peekW * 0.24 + A.rollW * 0.16 - A.landCushion * 0.12 + A.skidW * 0.12 + riseW * 0.08 - fallW * 0.10 + Math.sin(t * 1.45) * 0.04 * idleW, 19);
-      const headY = springJ('headY', Math.sin(t * 0.82) * 0.14 * idleW, 14);
+      const headX = springJ('headX', -A.runW * (0.13 + Math.cos(2 * pL - 1.0) * 0.04) + peekW * 0.24 + fastFallW * 0.18 + A.rollW * 0.16 - A.landCushion * 0.12 + A.skidW * 0.12 + riseW * 0.08 - fallW * 0.10 + Math.sin(t * 1.45) * 0.04 * idleW, 19);
+      const headY = springJ('headY', Math.sin(t * 0.82) * 0.14 * idleW + wallLookY * 0.44, 14);
       const headZ = springJ('headZ',  sinHead * 0.045 * A.runW - turnBank * 0.30 + Math.sin(t * 1.05) * 0.05 * idleW, 15);
       if (J.head) J.head.rotation.set(headX, headY, headZ);
       if (J.heroRibbonL || J.heroRibbonR) {
@@ -6534,8 +6537,8 @@ function animate(now) {
       const updW = A.updraftW || 0;
       const boostW = A.boostW || 0;
       const earFlick = Math.pow(Math.max(0, Math.sin(t * 0.72)), 12) * 0.28 * idleW;
-      const earWindL = updW * (0.36 + Math.sin(t * 16.0) * 0.14) - boostW * 0.52;
-      const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14) - boostW * 0.52;
+      const earWindL = updW * (0.36 + Math.sin(t * 16.0) * 0.14) - boostW * 0.52 - fastFallW * 0.44 - (A.wallW || 0) * 0.20;
+      const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14) - boostW * 0.52 - fastFallW * 0.44 - (A.wallW || 0) * 0.20;
       const _cdEarPin = -_cdCrouch * 0.34;
       const _bunnyIdleTilt = (_sp === 'bunny') ? Math.sin(t * 1.9) * 0.08 * idleW : 0;
       const earLRot = springJ('earL', (player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn - earFlick + earWindL + _cdEarPin + _bunnyIdleTilt, 18);
@@ -6544,7 +6547,7 @@ function animate(now) {
       if (J.earR) J.earR.rotation.x = earRRot;
 
       // Flowing Explorer Scarf Tails (pure wind, updraft billow, boost slipstream & velocity secondary motion!)
-      const scarfLift = A.runW * 0.58 + fallW * 0.85 - riseW * 0.35 * (1 - updW) * (1 - boostW) + updW * 1.15 + boostW * 0.95 + A.rollW * 0.40;
+      const scarfLift = A.runW * 0.58 + fallW * 0.85 + fastFallW * 0.65 - riseW * 0.35 * (1 - updW) * (1 - boostW) + updW * 1.15 + boostW * 0.95 + A.rollW * 0.40;
       const scarfFlutterL = Math.sin(t * (4.5 + A.runW * 13.0 + updW * 14.0 + boostW * 18.0)) * (0.08 + A.runW * 0.24 + A.airW * 0.20 + updW * 0.28 + boostW * 0.24);
       const scarfFlutterR = Math.sin(t * (4.8 + A.runW * 13.0 + updW * 14.0 + boostW * 18.0) + 1.1) * (0.08 + A.runW * 0.22 + A.airW * 0.18 + updW * 0.26 + boostW * 0.22);
       if (J.scarfL) {
@@ -6563,8 +6566,8 @@ function animate(now) {
       const vineW = A.vineW || 0;
       const airMask = (1 - wallW * 0.7) * (1 - vineW * 0.85) * (1 - updW * 0.75) * (1 - boostW * 0.85);
       const updArmWave = Math.sin(t * 11.0) * 0.24 * updW;
-      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask + (-0.95 + updArmWave) * updW + 0.58 * boostW - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
-      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask + (-0.95 - updArmWave) * updW - 2.05 * boostW - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
+      let shLT =  hipDriveL * 1.02 * A.runW + ( 0.45 * riseW - 0.78 * apexW - 1.08 * fallW) * airMask + (-0.95 + updArmWave) * updW + 0.58 * boostW + 0.48 * fastFallW - 1.68 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 + Math.sin(t * 2.4) * 0.05) * idleW;
+      let shRT =  hipDriveR * 1.02 * A.runW + (-1.58 * riseW - 0.96 * apexW - 1.16 * fallW) * airMask + (-0.95 - updArmWave) * updW - 2.05 * boostW + 0.48 * fastFallW - 0.55 * wallW - 2.42 * vineW - 0.72 * A.rollW - 0.55 * A.skidW + (-0.22 - Math.sin(t * 2.4) * 0.05) * idleW;
       let armOutT = 0.18 * idleW + 0.20 * A.runW + (0.28 * riseW + 0.52 * apexW + 0.68 * fallW) * (1 - updW * 0.5) + 0.62 * updW + 0.45 * A.skidW + 0.35 * A.landCushion - 0.10 * A.rollW;
       let elLT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbL) * 0.80) * A.runW + (0.82 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
@@ -6622,8 +6625,8 @@ function animate(now) {
       // 11–14. 2-Bone Legs: Ground-Locked Snappy Stride (zero-delay omega=54, full reach, crisp push-off!)
       const vineSwingLag = Math.max(-0.55, Math.min(0.55, -player.vineVel * 0.16)) * (A.vineW || 0);
       const updLegFlutter = Math.sin(t * 12.0) * 0.34 * updW;
-      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 + updLegFlutter) * updW + vineSwingLag - 0.32 * (A.vineW || 0) - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
-      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 - updLegFlutter) * updW + vineSwingLag - 0.18 * (A.vineW || 0) - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 + updLegFlutter) * updW + vineSwingLag - 0.32 * (A.vineW || 0) - 0.36 * fastFallW - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
+      const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 - updLegFlutter) * updW + vineSwingLag - 0.18 * (A.vineW || 0) - 0.36 * fastFallW - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
       const hipL = springJ('hipL', hipLT, 54);
       const hipR = springJ('hipR', hipRT, 54);
 
@@ -6634,8 +6637,8 @@ function animate(now) {
         const downAbsorb = Math.max(0, -c) * Math.max(0, s) * 0.34;
         return swingLift + downAbsorb;
       };
-      const kneeLT = 0.10 * idleW + (0.04 + kneeShape(pL)) * A.runW + (1.35 * riseW + 0.78 * apexW + 0.52 * fallW) + 1.25 * A.rollW + 0.28 * A.skidW + 1.15 * A.landCushion;
-      const kneeRT = 0.10 * idleW + (0.04 + kneeShape(pR)) * A.runW + (0.36 * riseW + 0.58 * apexW + 0.42 * fallW) + 1.25 * A.rollW + 0.48 * A.skidW + 1.15 * A.landCushion;
+      const kneeLT = 0.10 * idleW + (0.04 + kneeShape(pL)) * A.runW + (1.35 * riseW + 0.78 * apexW + 0.52 * fallW) + 0.55 * fastFallW + 1.25 * A.rollW + 0.28 * A.skidW + 1.15 * A.landCushion;
+      const kneeRT = 0.10 * idleW + (0.04 + kneeShape(pR)) * A.runW + (0.36 * riseW + 0.58 * apexW + 0.42 * fallW) + 0.55 * fastFallW + 1.25 * A.rollW + 0.48 * A.skidW + 1.15 * A.landCushion;
       const kneeL = springJ('kneeL', kneeLT, 56);
       const kneeR = springJ('kneeR', kneeRT, 56);
       if (J.hipL) J.hipL.rotation.x = hipL;
@@ -7115,8 +7118,20 @@ function animate(now) {
     }
     if (dynamicObjects.burrowPennants && dynamicObjects.burrowPennants.length) {
       const homeSprint = Boolean(player.hasAcorn && activeLevel.id !== 'home');
-      const gustSpeed = homeSprint ? 1.60 : 1.0;
-      const gustAmp = homeSprint ? 1.45 : 1.0;
+      // v1.0.92: Burrow Finish-Line Arch proximity fanfare surge & warm golden beacon on Acorn return
+      let burrowProx = 0;
+      if (homeSprint && deliveryHole) {
+        const bDistW = Math.hypot(toWX(player.x) - toWX(deliveryHole.x), toWY(player.y, activeLevel.height) - toWY(deliveryHole.y, activeLevel.height));
+        burrowProx = bDistW < 5.5 ? (1.0 - bDistW / 5.5) : 0;
+        if (dynamicObjects.burrowLight) {
+          dynamicObjects.burrowLight.intensity = 1.6 + burrowProx * 1.45 + Math.sin(t * 7.5) * 0.22 * burrowProx;
+        }
+        if (burrowProx > 0.15 && Math.random() < dt * (5 + burrowProx * 11)) {
+          spawnBurst(toWX(deliveryHole.x) + (Math.random() - 0.5) * 1.9, toWY(deliveryHole.y, activeLevel.height) + 0.4 + Math.random() * 1.5, 0xfde047, 1, 1.2, { additive: true, grav: -1.4, scale0: 0.44, scaleEnd: 0.04, life: 0.42 });
+        }
+      }
+      const gustSpeed = homeSprint ? (1.60 + burrowProx * 1.15) : 1.0;
+      const gustAmp = homeSprint ? (1.45 + burrowProx * 0.65) : 1.0;
       for (let pi = 0; pi < dynamicObjects.burrowPennants.length; pi++) {
         const bp = dynamicObjects.burrowPennants[pi];
         bp.wavePhase = (bp.wavePhase !== undefined ? bp.wavePhase : bp.phase) + dt * (bp.isBunting ? 4.2 : 3.6) * gustSpeed;
@@ -7780,7 +7795,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.91',
+    version: '1.0.92',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
