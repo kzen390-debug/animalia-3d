@@ -5689,7 +5689,8 @@ document.getElementById('btn-sunset').addEventListener('click', (e) => {
   applyNodeGraphParams();
 });
 
-// Touch / On-screen pad bindings (v21 multi-touch pointer capture + blur/visibility safety)
+// Touch / On-screen pad bindings (v21/v75 multi-touch pointer capture + activeIds reset safety)
+const _holdBtnResetters = [];
 function resetAllControls() {
   keys.left = false;
   keys.right = false;
@@ -5697,6 +5698,7 @@ function resetAllControls() {
   keys.down = false;
   keys.shift = false;
   physicsAcc = 0;
+  for (let i = 0; i < _holdBtnResetters.length; i++) _holdBtnResetters[i]();
   ['pad-left', 'pad-right', 'pad-jump', 'pad-roll'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.classList.remove('pressed');
@@ -5722,6 +5724,7 @@ document.addEventListener('visibilitychange', () => {
 function bindHoldBtn(id, onDown, onUp) {
   const el = document.getElementById(id);
   const activeIds = new Set();
+  _holdBtnResetters.push(() => { activeIds.clear(); el.classList.remove('pressed'); });
   const start = (e) => {
     e.preventDefault();
     if (el.setPointerCapture) {
@@ -5761,24 +5764,33 @@ bindHoldBtn('pad-right', () => { keys.right = true; keys.left = false; }, () => 
     keys.left = false; keys.right = false;
     btnL.classList.remove('pressed'); btnR.classList.remove('pressed');
   }
+  _holdBtnResetters.push(clearSlideKeys);
   function updateDirFromX(clientX) {
     const rL = btnL.getBoundingClientRect();
     const rR = btnR.getBoundingClientRect();
     const mid = (rL.right + rR.left) * 0.5;
     const dead = 6;
     if (clientX <= mid - dead) {
+      const switched = !keys.left;
       keys.left = true; keys.right = false;
       btnL.classList.add('pressed'); btnR.classList.remove('pressed');
+      if (switched) triggerHaptic(8);
     } else if (clientX >= mid + dead && clientX <= rR.right + 18) {
+      const switched = !keys.right;
       keys.right = true; keys.left = false;
       btnR.classList.add('pressed'); btnL.classList.remove('pressed');
+      if (switched) triggerHaptic(8);
     }
   }
+  cluster.addEventListener('pointerdown', (e) => {
+    if (slideId === null) slideId = e.pointerId;
+  }, { passive: true });
   cluster.addEventListener('pointermove', (e) => {
     if (e.buttons === 0 && e.pointerType === 'mouse') return;
+    if (slideId !== null && e.pointerId !== slideId) return;
     const rR = btnR.getBoundingClientRect();
     if (e.clientX <= rR.right + 18) {
-      slideId = e.pointerId;
+      if (slideId === null) slideId = e.pointerId;
       updateDirFromX(e.clientX);
     }
   }, { passive: true });
@@ -5811,6 +5823,9 @@ bindHoldBtn('pad-roll', () => { performRoll(); }, null);
 window.addEventListener('keydown', (e) => {
   if (appMode !== 'play' || gameScreen !== 'play') return;
   const k = e.key.toLowerCase();
+  if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+  }
   if (k === 'a' || e.key === 'ArrowLeft') keys.left = true;
   if (k === 'd' || e.key === 'ArrowRight') keys.right = true;
   if (k === 'w' || e.key === ' ' || e.key === 'ArrowUp') {
@@ -5818,7 +5833,7 @@ window.addEventListener('keydown', (e) => {
     keys.up = true;
   }
   if (k === 's' || e.key === 'ArrowDown') keys.down = true;
-  if (e.key === 'Shift') { performRoll(); }
+  if (e.key === 'Shift' && !e.repeat) { performRoll(); }
   if (k === 'r') loadLevel(currentLevelId);
   if (e.key === 'Tab') {
     e.preventDefault();
@@ -7361,7 +7376,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.74',
+    version: '1.0.75',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
