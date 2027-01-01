@@ -1640,14 +1640,20 @@ function buildMeadowBackdrop(level) {
     worldGroup.add(hillMesh);
   }
 
-  // v36: Instanced valley mist ribbons (collapses 3 separate quads & materials into 1 draw call)
-  const mistMat = new THREE.MeshBasicMaterial({
-    map: PROC_TEX.mistRibbon,
-    transparent: true,
-    opacity: 0.18,
-    depthWrite: false
-  });
-  const mistIM = new THREE.InstancedMesh(new THREE.PlaneGeometry(24, 4.2), mistMat, 3);
+  // v36 + v1.0.77: Hoisted instanced valley mist ribbons (cached geo/mat — zero per-stage GPU churn)
+  if (!buildMeadowBackdrop._mistShared) {
+    const geo = new THREE.PlaneGeometry(24, 4.2);
+    SHARED_GEOS.add(geo);
+    const mat = new THREE.MeshBasicMaterial({
+      map: PROC_TEX.mistRibbon,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false
+    });
+    mat.userData.shared = true;
+    buildMeadowBackdrop._mistShared = { geo, mat };
+  }
+  const mistIM = new THREE.InstancedMesh(buildMeadowBackdrop._mistShared.geo, buildMeadowBackdrop._mistShared.mat, 3);
   for (let i = 0; i < 3; i++) {
     const mx = i * (worldW / 2.6) - 2;
     const my = 2.8 + (i % 2) * 1.1;
@@ -2071,17 +2077,22 @@ function buildMeadowBackdrop(level) {
 
   // Seamless edge-feathered 3D parallax cumulus clouds drifting across the upper sky
   dynamicObjects.clouds = [];
-  const cloudMat = new THREE.MeshBasicMaterial({
-    map: PROC_TEX.cloudPuff,
-    transparent: true,
-    opacity: 0.68,
-    depthWrite: false,
-    fog: false
-  });
+  // v28 + v1.0.77: Hoisted instanced meadow sky clouds (cached geo/mat — zero per-stage GPU churn)
+  if (!buildMeadowBackdrop._cloudShared) {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    SHARED_GEOS.add(geo);
+    const mat = new THREE.MeshBasicMaterial({
+      map: PROC_TEX.cloudPuff,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      fog: false
+    });
+    mat.userData.shared = true;
+    buildMeadowBackdrop._cloudShared = { geo, mat };
+  }
   const cloudCount = isMobileViewport() ? 5 : 8;
-  // v28: Instanced meadow sky clouds (collapses all cloud quads into 1 draw call)
-  const cloudUnitGeo = new THREE.PlaneGeometry(1, 1);
-  const cloudsIM = new THREE.InstancedMesh(cloudUnitGeo, cloudMat, cloudCount);
+  const cloudsIM = new THREE.InstancedMesh(buildMeadowBackdrop._cloudShared.geo, buildMeadowBackdrop._cloudShared.mat, cloudCount);
   for (let i = 0; i < cloudCount; i++) {
     const cw = 11.5 + (i % 3) * 4.2;
     const ch = 5.2 + (i % 2) * 1.8;
@@ -2099,17 +2110,22 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(cloudsIM);
   dynamicObjects.cloudsIM = cloudsIM;
 
-  // v29: Instanced glowing meadow fireflies (1 draw call; emerges warmly at Sunset & Twilight)
+  // v29 + v1.0.77: Hoisted instanced glowing meadow fireflies (cached geo/mat — zero per-stage GPU churn)
+  if (!buildMeadowBackdrop._ffShared) {
+    const geo = new THREE.SphereGeometry(0.065, 6, 6);
+    SHARED_GEOS.add(geo);
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    mat.userData.shared = true;
+    buildMeadowBackdrop._ffShared = { geo, mat };
+  }
   const ffCount = isMobileViewport() ? 14 : 26;
-  const ffGeo = new THREE.SphereGeometry(0.065, 6, 6);
-  const ffMat = new THREE.MeshBasicMaterial({
-    color: '#fef08a',
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const firefliesIM = new THREE.InstancedMesh(ffGeo, ffMat, ffCount);
+  const firefliesIM = new THREE.InstancedMesh(buildMeadowBackdrop._ffShared.geo, buildMeadowBackdrop._ffShared.mat, ffCount);
   const _ffc = new THREE.Color();
   for (let i = 0; i < ffCount; i++) {
     const cx = 1.5 + hash2(i, 19, 101) * (worldW - 2.5);
@@ -2991,6 +3007,10 @@ function createPlatformMesh(p, levelH) {
 
 function disposeObjectTree(root) {
   root.traverse((obj) => {
+    // v1.0.77: Free InstancedMesh GPU instanceMatrix/instanceColor buffers on stage clear
+    if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+      obj.dispose();
+    }
     if (obj.geometry && !SHARED_GEOS.has(obj.geometry)) {
       obj.geometry.dispose();
     }
@@ -4105,7 +4125,7 @@ function stepPhysics(dt, time) {
         spawnBurst(toWX(rvStart.x - startDir * 12), toWY(rvStart.y, activeLevel.height) + 0.08, 0xfef3c7, 5, 1.8, { grav: 2.4, scale0: 0.5, scaleEnd: 0.05, life: 0.28 });
       }
       setTimeout(() => {
-        const el = document.getElementById('race-countdown');
+        const el = HUD_DOM.get('race-countdown');
         if (el && !raceCountdown.active) el.classList.remove('show');
       }, 520);
     }
@@ -6725,9 +6745,10 @@ function animate(now) {
         let occupied = false;
         if (uo && uo.data) {
           const ud = uo.data;
+          const udCenterX = ud.x + ud.w * 0.5;
           const halfW = ud.w * 0.5 + 18;
-          if (player.inUpdraft && Math.abs(player.x - ud.x) <= halfW) occupied = true;
-          else if (rvFan && !rvFan.grounded && Math.abs(rvFan.x - ud.x) <= halfW && rvFan.y <= ud.y + 12 && rvFan.y >= ud.y - ud.h - 24) occupied = true;
+          if (player.inUpdraft && Math.abs(player.x - udCenterX) <= halfW) occupied = true;
+          else if (rvFan && !rvFan.grounded && Math.abs(rvFan.x - udCenterX) <= halfW && rvFan.y <= ud.y + 12 && rvFan.y >= ud.y - ud.h - 24) occupied = true;
         }
         fan.boostSpin = (fan.boostSpin || 0) + ((occupied ? 1 : 0) - (fan.boostSpin || 0)) * fanLerp;
         fan.rotor.rotation.y += dt * (18.0 + fan.boostSpin * 20.7);
@@ -7414,7 +7435,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.76',
+    version: '1.0.77',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
