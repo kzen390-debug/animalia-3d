@@ -4365,8 +4365,14 @@ function stepPhysics(dt, time) {
         spawnBurst(toWX(player.x + 10), toWY(player.y, activeLevel.height) + 0.04, 0xe7d8c0, 3, 1.5, { grav: 3.4, scale0: 0.65, scaleEnd: 0.05, life: 0.28 });
       }
     }
-    const effMaxL = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
-    player.vx = Math.max(-effMaxL, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
+    // v1.0.87: Preserve overspeed momentum from Rocket Start, Booster Gates, Vine Launches & Roll-Jumps with smooth aero decay
+    const preserveOverL = ((player.boostTrailTimer || 0) > 0 || !player.grounded) && player.vx < -maxSpeed;
+    if (preserveOverL) {
+      player.vx = Math.min(-maxSpeed, player.vx * Math.pow(0.84, dt));
+    } else {
+      const effMaxL = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
+      player.vx = Math.max(-effMaxL, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
+    }
     player.facing = -1;
     if (player.grounded) player.walkLeftSec += dt;
   } else if (keys.right) {
@@ -4381,14 +4387,21 @@ function stepPhysics(dt, time) {
         spawnBurst(toWX(player.x - 10), toWY(player.y, activeLevel.height) + 0.04, 0xe7d8c0, 3, 1.5, { grav: 3.4, scale0: 0.65, scaleEnd: 0.05, life: 0.28 });
       }
     }
-    const effMaxR = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
-    player.vx = Math.min(effMaxR, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
+    const preserveOverR = ((player.boostTrailTimer || 0) > 0 || !player.grounded) && player.vx > maxSpeed;
+    if (preserveOverR) {
+      player.vx = Math.max(maxSpeed, player.vx * Math.pow(0.84, dt));
+    } else {
+      const effMaxR = (!player.grounded && player.vineLaunchTimer > 0) ? Math.max(maxSpeed, Math.abs(player.vx)) : maxSpeed;
+      player.vx = Math.min(effMaxR, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
+    }
     player.facing = 1;
     if (player.grounded) player.walkRightSec += dt;
   } else {
     const drag = isIce
       ? Math.pow(0.28, dt)
-      : (player.grounded ? Math.pow(0.00035, dt) : (player.vineLaunchTimer > 0 ? Math.pow(0.76, dt) : Math.pow(0.18, dt)));
+      : ((player.boostTrailTimer || 0) > 0
+        ? Math.pow(0.72, dt)
+        : (player.grounded ? Math.pow(0.00035, dt) : (player.vineLaunchTimer > 0 ? Math.pow(0.76, dt) : Math.pow(0.18, dt))));
     player.vx *= drag;
     if (Math.abs(player.vx) < 5) player.vx = 0;
   }
@@ -7195,8 +7208,12 @@ function animate(now) {
     const isTallMobile = aspect < 0.85;
     const vxNorm = Math.min(1.25, Math.abs(player.vx) / 315);
     const lookScale = isTallMobile ? 0.72 : 1.0;
-    const lookTarget = player.facing * (0.70 + vxNorm * 1.45) * lookScale;
+    const boostCamBonus = (player.boostTrailTimer || 0) > 0 ? 0.55 : 0;
+    const lookTarget = player.facing * (0.70 + vxNorm * 1.45 + boostCamBonus) * lookScale;
     player.camLookX += (lookTarget - player.camLookX) * (1 - Math.exp(-4.6 * dt));
+    // v1.0.87: Grounded Down-Peek camera pan for previewing lower ledges & pits
+    const peekTargetY = (!raceCountdown.active && keys.down && player.grounded && Math.abs(player.vx) < 25) ? -1.65 : 0;
+    player.camPeekY = (player.camPeekY || 0) + (peekTargetY - (player.camPeekY || 0)) * (1 - Math.exp(-5.5 * dt));
 
     player.camShake *= Math.exp(-16 * dt);
     const shakeAmp = player.camShake > 0.003 ? player.camShake : 0;
@@ -7215,9 +7232,9 @@ function animate(now) {
     const menuPanX = isMenuView ? (Math.sin(t * 0.24) * 5.2 + 3.2) : 0;
     const menuPanY = isMenuView ? (Math.cos(t * 0.18) * 0.45 + 0.55) : 0;
     const camTargetX = isMenuView ? (targetX + menuPanX) : (targetX + player.camLookX + shakeX);
-    const camTargetY = (toWY(player.camAnchorY, activeLevel.height) + (isTallMobile ? 2.55 : 2.25)) + (isMenuView ? menuPanY : shakeY);
+    const camTargetY = (toWY(player.camAnchorY, activeLevel.height) + (isTallMobile ? 2.55 : 2.25)) + (isMenuView ? menuPanY : (shakeY + player.camPeekY));
     const desiredZ = isMenuView ? (isTallMobile ? 22.0 : 17.5) : (isTallMobile ? 21.2 : (aspect < 1.15 ? 18.2 : 16.2));
-    const desiredFov = isMenuView ? 44.0 : (player.rolling > 0 ? 47.4 : (43.6 + vxNorm * 1.8));
+    const desiredFov = isMenuView ? 44.0 : ((player.boostTrailTimer || 0) > 0 ? 48.6 : (player.rolling > 0 ? 47.4 : (43.6 + vxNorm * 1.8)));
     if (Math.abs(gameCamera.fov - desiredFov) > 0.03) {
       gameCamera.fov += (desiredFov - gameCamera.fov) * (1 - Math.exp(-7.5 * dt));
       gameCamera.updateProjectionMatrix();
@@ -7655,7 +7672,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.86',
+    version: '1.0.87',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
