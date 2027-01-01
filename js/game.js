@@ -4193,23 +4193,33 @@ function stepPhysics(dt, time) {
       p.y = ny;
       mp.mesh.position.x = mp.baseWX + (p.x - p.baseX) * SCALE;
       mp.mesh.position.y = mp.baseWY - (p.y - p.baseY) * SCALE;
+      // v1.0.88: Subtle ferry glide bank & soft underside thrust shimmer on moving platforms
+      if (p.move.axis === 'x') {
+        const ferryTilt = Math.max(-0.045, Math.min(0.045, -(p.dx || 0) * 0.012));
+        mp.mesh.rotation.z += (ferryTilt - mp.mesh.rotation.z) * Math.min(1, dt * 10);
+        if (Math.abs(p.dx || 0) > 0.55 && Math.random() < dt * 5.5) {
+          spawnBurst(mp.mesh.position.x - Math.sign(p.dx) * (p.w * SCALE * 0.35), mp.mesh.position.y - 0.16, 0x7dd3fc, 1, 0.8, { additive: true, grav: 0.6, scale0: 0.36, scaleEnd: 0.04, life: 0.24 });
+        }
+      }
       if (player.grounded && player.onPlatform === p) {
         player.x += p.dx;
         player.y += p.dy;
       }
     }
   }
-  // v39: Tick crumbling timber bridges (0.65s warning shudder -> collapse -> 2.8s auto-regenerate)
+  // v39 + v1.0.88: Crumbling timber bridges with escalating stress shudder & creak tilt before collapse
   if (dynamicObjects.crumblePlatforms.length > 0) {
     for (let ci = 0; ci < dynamicObjects.crumblePlatforms.length; ci++) {
       const cp = dynamicObjects.crumblePlatforms[ci];
       const p = cp.platform;
       if (p.crumbleState === 'shaking') {
         p.crumbleTimer -= dt;
-        const jx = Math.sin(levelTime * 54 + ci) * 0.085;
-        const jy = Math.cos(levelTime * 46 + ci) * 0.035;
+        const crumbUrg = Math.max(0, Math.min(1, 1.0 - p.crumbleTimer / 0.65));
+        const jx = Math.sin(levelTime * (50 + crumbUrg * 26) + ci) * (0.04 + crumbUrg * 0.095);
+        const jy = Math.cos(levelTime * 46 + ci) * (0.02 + crumbUrg * 0.032);
         cp.mesh.position.set(cp.baseWX + jx, cp.baseWY + jy, 0);
-        if (Math.random() < dt * 11) {
+        cp.mesh.rotation.z = Math.sin(levelTime * 48 + ci) * (0.015 + crumbUrg * 0.048);
+        if (Math.random() < dt * (8 + crumbUrg * 12)) {
           spawnBurst(cp.baseWX + (Math.random() - 0.5) * (p.w * SCALE * 0.8), cp.baseWY - 0.12, 0xc9a374, 1, 0.9, { grav: 4.8, scale0: 0.55, scaleEnd: 0.05, life: 0.34 });
         }
         if (p.crumbleTimer <= 0) {
@@ -4217,6 +4227,7 @@ function stepPhysics(dt, time) {
           p.collapsed = true;
           p.crumbleTimer = 2.8;
           cp.mesh.visible = false;
+          cp.mesh.rotation.z = 0;
           spawnBurst(cp.baseWX, cp.baseWY, 0xd6b082, 8, 2.5, { grav: 5.2, scale0: 0.85, scaleEnd: 0.05, life: 0.45 });
           triggerHaptic(12);
         }
@@ -4227,6 +4238,7 @@ function stepPhysics(dt, time) {
           p.collapsed = false;
           cp.mesh.visible = true;
           cp.mesh.position.set(cp.baseWX, cp.baseWY, 0);
+          cp.mesh.rotation.z = 0;
           cp.mesh.scale.set(0.4, 0.4, 0.4);
           spawnBurst(cp.baseWX, cp.baseWY + 0.08, 0xfef3c7, 5, 1.8, { additive: true, grav: 1.5, scale0: 0.65, scaleEnd: 0.05, life: 0.32 });
         }
@@ -6378,10 +6390,12 @@ function animate(now) {
       const _spLean = (_sp === 'fox') ? 1.20 : (_sp === 'cat') ? 1.08 : (_sp === 'bunny') ? 0.94 : 1.0;
       const _spHeadBob = (_sp === 'cat') ? 0.72 : (_sp === 'hamster') ? 1.24 : 1.0;
       const _cdCrouch = (raceCountdown && raceCountdown.active && raceCountdown.timer > 0) ? Math.min(1, (3.6 - raceCountdown.timer) * 0.65) : 0;
+      // v1.0.88: Curious Down-Peek crouch & downward gaze articulation synced to camPeekY
+      const peekW = Math.min(1, Math.max(0, -(player.camPeekY || 0) / 1.4)) * idleW;
 
       // 1. Pelvis: true Contact->Down->Passing->Up vertical bounce (drops sharpest right after contact!) + turn banking
-      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW * _spHeadBob - A.landCushion * 0.09 - _cdCrouch * 0.11 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
-      const pelvX = springJ('pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
+      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW * _spHeadBob - A.landCushion * 0.09 - _cdCrouch * 0.11 - peekW * 0.085 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
+      const pelvX = springJ('pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + peekW * 0.24 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
       const pelvY = springJ('pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
       const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 - (A.wallW || 0) * player.wallDir * 0.16 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
       if (J.pelvis) {
@@ -6391,18 +6405,18 @@ function animate(now) {
 
       // 2. Chest: overlapping counter-twist (lags pelvis by 0.28 rad), rhythmic breathing, & proud jump arch
       const breath = Math.sin(t * 2.4) * 0.042 * idleW;
-      const chestX = springJ('chestX', breath + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
+      const chestX = springJ('chestX', breath + peekW * 0.16 + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
       const chestY = springJ('chestY',  sinChest * 0.26 * A.runW + Math.sin(t * 0.85) * 0.055 * idleW, 36);
       const chestZ = springJ('chestZ', -sinChest * 0.065 * A.runW + turnBank * 0.35 - Math.sin(t * 1.15) * 0.022 * idleW, 19);
       if (J.chest) J.chest.rotation.set(chestX, chestY, chestZ);
 
       // 3. Neck: leads gaze turns & counter-stabilizes torso pitch
-      const neckX = springJ('neckX', -A.runW * 0.15 + A.rollW * 0.12 - A.landCushion * 0.14 + A.skidW * 0.14 + riseW * 0.10 - fallW * 0.08, 20);
+      const neckX = springJ('neckX', -A.runW * 0.15 + peekW * 0.14 + A.rollW * 0.12 - A.landCushion * 0.14 + A.skidW * 0.14 + riseW * 0.10 - fallW * 0.08, 20);
       const neckY = springJ('neckY', Math.sin(t * 0.82 + 0.35) * 0.075 * idleW - sinHead * 0.06 * A.runW, 16);
       if (J.neck) J.neck.rotation.set(neckX, neckY, 0);
 
       // 4. Head: overlapping follow-through (lags chest by 0.45 rad), level horizon lock, curious idle look-around
-      const headX = springJ('headX', -A.runW * (0.13 + Math.cos(2 * pL - 1.0) * 0.04) + A.rollW * 0.16 - A.landCushion * 0.12 + A.skidW * 0.12 + riseW * 0.08 - fallW * 0.10 + Math.sin(t * 1.45) * 0.04 * idleW, 19);
+      const headX = springJ('headX', -A.runW * (0.13 + Math.cos(2 * pL - 1.0) * 0.04) + peekW * 0.24 + A.rollW * 0.16 - A.landCushion * 0.12 + A.skidW * 0.12 + riseW * 0.08 - fallW * 0.10 + Math.sin(t * 1.45) * 0.04 * idleW, 19);
       const headY = springJ('headY', Math.sin(t * 0.82) * 0.14 * idleW, 14);
       const headZ = springJ('headZ',  sinHead * 0.045 * A.runW - turnBank * 0.30 + Math.sin(t * 1.05) * 0.05 * idleW, 15);
       if (J.head) J.head.rotation.set(headX, headY, headZ);
@@ -7672,7 +7686,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.87',
+    version: '1.0.88',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
