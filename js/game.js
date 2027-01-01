@@ -2402,7 +2402,7 @@ function getSurfaceMaterial(kind) {
   return mat;
 }
 
-function createPlatformMesh(p, levelH) {
+function createPlatformMesh(p, levelH, scenicBatch = null) {
   const w = p.w * SCALE;
   const h = p.h * SCALE;
   const depth = 3.2;
@@ -2643,7 +2643,7 @@ function createPlatformMesh(p, levelH) {
     if (flowerSpecs.length > 0) {
       const flowerPalette = [0xfde047, 0xfffbeb, 0xfda4af, 0x93c5fd, 0xd8b4fe];
       const flowerIM = new THREE.InstancedMesh(sharedFlowerGeo, sharedFlowerMat, flowerSpecs.length);
-      const _flCol = new THREE.Color();
+      const _flCol = createPlatformMesh._scratchCol || (createPlatformMesh._scratchCol = new THREE.Color());
       for (let fi = 0; fi < flowerSpecs.length; fi++) {
         const fs = flowerSpecs[fi];
         _tmpObj3D.position.set(fs.x, fs.y, fs.z);
@@ -2662,7 +2662,7 @@ function createPlatformMesh(p, levelH) {
       const mushPalette = [0xdc2626, 0xf59e0b, 0xeab308, 0xa78bfa];
       const mushStemIM = new THREE.InstancedMesh(sharedMushroomStemGeo, sharedMushroomStemMat, mushroomSpecs.length);
       const mushCapIM = new THREE.InstancedMesh(sharedMushroomCapGeo, sharedMushroomCapMat, mushroomSpecs.length);
-      const _mCol = new THREE.Color();
+      const _mCol = createPlatformMesh._scratchCol || (createPlatformMesh._scratchCol = new THREE.Color());
       for (let mi = 0; mi < mushroomSpecs.length; mi++) {
         const ms = mushroomSpecs[mi];
         _tmpObj3D.position.set(ms.x, ms.y, ms.z);
@@ -2687,7 +2687,10 @@ function createPlatformMesh(p, levelH) {
       group.add(mushCapIM);
     }
     const tuftIM = new THREE.InstancedMesh(sharedGrassCardGeo, sharedGrassCardMat, tuftSpecs.length * 2);
-    const _tm = new THREE.Matrix4(), _tp = new THREE.Vector3(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _te = new THREE.Euler(), _tc = new THREE.Color();
+    if (!createPlatformMesh._tuftScratch) {
+      createPlatformMesh._tuftScratch = { m: new THREE.Matrix4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), e: new THREE.Euler(), c: new THREE.Color() };
+    }
+    const { m: _tm, p: _tp, q: _tq, s: _ts, e: _te, c: _tc } = createPlatformMesh._tuftScratch;
     for (let f = 0; f < tuftSpecs.length; f++) {
       const ts = tuftSpecs[f];
       _tp.set(ts.fx, h * 0.5 + 0.20 * ts.sc, ts.fz);
@@ -2923,52 +2926,70 @@ function createPlatformMesh(p, levelH) {
     const isAlpine = (lvlId === 'stage-07' || lvlId === 'stage-08' || lvlId === 'stage-09' || p.kind === 'ice');
     const isNight = (lvlId === 'stage-08' || lvlId === 'stage-09');
     const topY = h / 2;
+    const baseWX = toWX(p.x + p.w / 2);
+    const baseWY = toWY(p.y + p.h / 2, levelH);
+    // v1.0.89: Stage-wide InstancedMesh scenic prop batching (collapses ~120-250 draw calls to ~9-12 & fixes NaN tree sway bug)
+    const pushScenic = (key, geo, mat, lx, ly, lz, rx, ry, rz, sx, sy, sz, castShadow = false) => {
+      if (scenicBatch) {
+        let bucket = scenicBatch.get(key);
+        if (!bucket) {
+          bucket = { geo, mat, castShadow, items: [] };
+          scenicBatch.set(key, bucket);
+        }
+        bucket.items.push(baseWX + lx, baseWY + ly, lz, rx, ry, rz, sx, sy, sz);
+      } else {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(lx, ly, lz);
+        m.rotation.set(rx, ry, rz);
+        m.scale.set(sx, sy, sz);
+        if (castShadow) m.castShadow = true;
+        group.add(m);
+      }
+    };
     const treeSlots = Math.max(1, Math.min(5, Math.floor(w / 4.2)));
+    const barkKey = isAlpine ? 'darkBark' : 'bark';
+    const barkMat = isAlpine ? S.darkBarkMat : S.barkMat;
     for (let ti = 0; ti < treeSlots; ti++) {
       const frac = (ti + 0.5) / treeSlots;
       const jitter = (hash2(p.x + ti * 31, p.y, 41) - 0.5) * Math.min(1.6, w / (treeSlots * 1.8));
       const tx = -w * 0.44 + frac * (w * 0.88) + jitter;
       const tz = -1.16 - hash2(p.x, ti * 19, 53) * 0.38;
       const sc = 0.82 + hash2(ti * 17, p.x, 67) * 0.52;
-      const treeGrp = new THREE.Group();
-      treeGrp.position.set(tx, topY, tz);
-      treeGrp.scale.setScalar(sc);
 
-      const trunk = new THREE.Mesh(S.trunkGeo, isAlpine ? S.darkBarkMat : S.barkMat);
-      trunk.position.y = 0.70;
-      trunk.castShadow = true;
-      treeGrp.add(trunk);
-      const flare = new THREE.Mesh(S.flareGeo, isAlpine ? S.darkBarkMat : S.barkMat);
-      flare.position.y = 0.14;
-      treeGrp.add(flare);
+      pushScenic('trunk_' + barkKey, S.trunkGeo, barkMat, tx, topY + 0.70 * sc, tz, 0, 0, 0, sc, sc, sc, true);
+      pushScenic('flare_' + barkKey, S.flareGeo, barkMat, tx, topY + 0.14 * sc, tz, 0, 0, 0, sc, sc, sc, false);
 
       if (isAlpine) {
         for (let k = 0; k < 3; k++) {
-          const cone = new THREE.Mesh(S.pineTierGeo, (k === 2 && lvlId === 'stage-07') ? S.pineFrostMat : S.pineMat);
-          cone.position.y = 1.25 + k * 0.62;
+          const isFrostTip = (k === 2 && lvlId === 'stage-07');
           const ks = 1.08 - k * 0.24;
-          cone.scale.set(ks, 0.95, ks);
-          cone.rotation.y = k * 0.7;
-          treeGrp.add(cone);
+          pushScenic(
+            isFrostTip ? 'pine_frost' : 'pine_std',
+            S.pineTierGeo,
+            isFrostTip ? S.pineFrostMat : S.pineMat,
+            tx, topY + (1.25 + k * 0.62) * sc, tz,
+            0, k * 0.7, 0,
+            ks * sc, 0.95 * sc, ks * sc,
+            false
+          );
         }
       } else {
         const crownSpec = [
-          { x: 0, y: 1.72, z: 0, s: 1.05, m: S.leafLushMat },
-          { x: -0.44, y: 1.48, z: 0.12, s: 0.78, m: S.leafShadeMat },
-          { x: 0.46, y: 1.54, z: -0.08, s: 0.82, m: S.leafLushMat },
-          { x: 0.08, y: 2.08, z: 0.10, s: 0.74, m: S.leafSunMat }
+          { x: 0, y: 1.72, z: 0, s: 1.05, k: 'puff_lush', m: S.leafLushMat },
+          { x: -0.44, y: 1.48, z: 0.12, s: 0.78, k: 'puff_shade', m: S.leafShadeMat },
+          { x: 0.46, y: 1.54, z: -0.08, s: 0.82, k: 'puff_lush', m: S.leafLushMat },
+          { x: 0.08, y: 2.08, z: 0.10, s: 0.74, k: 'puff_sun', m: S.leafSunMat }
         ];
         for (let k = 0; k < crownSpec.length; k++) {
           const cs = crownSpec[k];
-          const puff = new THREE.Mesh(S.puffGeo, cs.m);
-          puff.position.set(cs.x, cs.y, cs.z);
-          puff.scale.set(cs.s, cs.s * 0.86, cs.s);
-          treeGrp.add(puff);
+          pushScenic(
+            cs.k, S.puffGeo, cs.m,
+            tx + cs.x * sc, topY + cs.y * sc, tz + cs.z * sc,
+            0, 0, 0,
+            cs.s * sc, cs.s * 0.86 * sc, cs.s * sc,
+            false
+          );
         }
-      }
-      group.add(treeGrp);
-      if (dynamicObjects && Array.isArray(dynamicObjects.foliage)) {
-        dynamicObjects.foliage.push({ mesh: treeGrp, phase: hash2(p.x, ti, 91) * Math.PI * 2, baseZ: 0 });
       }
     }
 
@@ -2978,27 +2999,31 @@ function createPlatformMesh(p, levelH) {
       const dz = -0.95 - hash2(di * 13, p.x, 73) * 0.45;
       const roll = hash2(p.x + di * 29, p.y, 79);
       if (roll < 0.42) {
-        const rock = new THREE.Mesh(S.rockGeo, isAlpine ? S.rockMat : S.mossRockMat);
         const rs = 0.65 + hash2(di, p.y, 83) * 0.75;
-        rock.scale.set(rs * 1.2, rs * 0.72, rs);
-        rock.position.set(dx, topY + rs * 0.16, dz);
-        rock.rotation.set(roll * 2, di * 1.1, roll);
-        group.add(rock);
+        pushScenic(
+          isAlpine ? 'rock_alp' : 'rock_moss',
+          S.rockGeo,
+          isAlpine ? S.rockMat : S.mossRockMat,
+          dx, topY + rs * 0.16, dz,
+          roll * 2, di * 1.1, roll,
+          rs * 1.2, rs * 0.72, rs,
+          false
+        );
       } else if (isNight && roll < 0.72) {
-        const post = new THREE.Mesh(S.postGeo, S.darkBarkMat);
-        post.position.set(dx, topY + 0.42, dz);
-        group.add(post);
-        const bulb = new THREE.Mesh(S.bulbGeo, S.lanternMat);
-        bulb.position.set(dx, topY + 0.90, dz);
-        group.add(bulb);
+        pushScenic('post_dark', S.postGeo, S.darkBarkMat, dx, topY + 0.42, dz, 0, 0, 0, 1, 1, 1, false);
+        pushScenic('bulb_lantern', S.bulbGeo, S.lanternMat, dx, topY + 0.90, dz, 0, 0, 0, 1, 1, 1, false);
       } else {
-        const tuft = new THREE.Mesh(S.tuftGeo, S.leafLushMat);
-        tuft.position.set(dx, topY + 0.14, dz);
-        group.add(tuft);
-        const fl = new THREE.Mesh(S.bulbGeo, (di % 2 === 0) ? S.flowerMat : S.flowerPinkMat);
-        fl.scale.setScalar(0.65);
-        fl.position.set(dx + 0.06, topY + 0.28, dz + 0.04);
-        group.add(fl);
+        pushScenic('tuft_lush', S.tuftGeo, S.leafLushMat, dx, topY + 0.14, dz, 0, 0, 0, 1, 1, 1, false);
+        const isYellow = (di % 2 === 0);
+        pushScenic(
+          isYellow ? 'fl_yellow' : 'fl_pink',
+          S.bulbGeo,
+          isYellow ? S.flowerMat : S.flowerPinkMat,
+          dx + 0.06, topY + 0.28, dz + 0.04,
+          0, 0, 0,
+          0.65, 0.65, 0.65,
+          false
+        );
       }
     }
   }
@@ -3077,6 +3102,16 @@ function clearWorld() {
   dynamicObjects.dandelions = [];
   dynamicObjects.starfieldIM = null;
   dynamicObjects.stars = [];
+  dynamicObjects.foliage = [];
+  dynamicObjects.clouds = [];
+  dynamicObjects.cloudsIM = null;
+  dynamicObjects.godRays = [];
+  dynamicObjects.windLeaves = [];
+  dynamicObjects.windLeavesIM = null;
+  dynamicObjects.fireflies = [];
+  dynamicObjects.firefliesIM = null;
+  dynamicObjects.acornLight = null;
+  dynamicObjects.burrowLight = null;
   dustIM = null;
   fxIM = null;
   dustPool = [];
@@ -3134,7 +3169,8 @@ function loadLevel(levelId) {
     wallDustTimer: 0, happyTimer: 0, exciteTimer: 0
   });
 
-  // Build 3D Platforms
+  // Build 3D Platforms (+ v1.0.89 stage-wide InstancedMesh scenic prop batching)
+  const scenicBatch = new Map();
   for (const p of activeLevel.platforms) {
     if (p.move) {
       if (p.baseX === undefined) p.baseX = p.x;
@@ -3144,7 +3180,7 @@ function loadLevel(levelId) {
       p.dx = 0;
       p.dy = 0;
     }
-    const pMesh = createPlatformMesh(p, activeLevel.height);
+    const pMesh = createPlatformMesh(p, activeLevel.height, scenicBatch);
     worldGroup.add(pMesh);
     if (p.move) {
       dynamicObjects.movingPlatforms.push({
@@ -3165,6 +3201,24 @@ function loadLevel(levelId) {
         baseWY: pMesh.position.y
       });
     }
+  }
+  if (scenicBatch.size > 0) {
+    scenicBatch.forEach((bucket) => {
+      const count = bucket.items.length / 9;
+      if (count <= 0) return;
+      const im = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
+      if (bucket.castShadow) im.castShadow = true;
+      im.frustumCulled = false;
+      for (let idx = 0, o = 0; idx < count; idx++, o += 9) {
+        _tmpObj3D.position.set(bucket.items[o], bucket.items[o + 1], bucket.items[o + 2]);
+        _tmpObj3D.rotation.set(bucket.items[o + 3], bucket.items[o + 4], bucket.items[o + 5]);
+        _tmpObj3D.scale.set(bucket.items[o + 6], bucket.items[o + 7], bucket.items[o + 8]);
+        _tmpObj3D.updateMatrix();
+        im.setMatrixAt(idx, _tmpObj3D.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      worldGroup.add(im);
+    });
   }
 
   // v59: Sculpted 3D Spinning Wind-Fan Turbines + Swirling Air-Streams + 18 Rising Wind Particles per Updraft
@@ -6861,7 +6915,8 @@ function animate(now) {
 
     // Wind-swaying 3D foliage, drifting valley mist & tumbling meadow leaves
     for (const f of dynamicObjects.foliage) {
-      f.mesh.rotation.z = Math.sin(t * 2.0 + f.phase) * f.amp + Math.sin(t * 4.3 + f.phase * 1.7) * (f.amp * 0.35);
+      const _fAmp = (typeof f.amp === 'number') ? f.amp : 0.032;
+      f.mesh.rotation.z = Math.sin(t * 2.0 + f.phase) * _fAmp + Math.sin(t * 4.3 + f.phase * 1.7) * (_fAmp * 0.35);
     }
     if (dynamicObjects.mistRibbonsIM && dynamicObjects.mistRibbons.length > 0) {
       const mIM = dynamicObjects.mistRibbonsIM;
@@ -7686,7 +7741,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.88',
+    version: '1.0.89',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
