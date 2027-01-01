@@ -1617,6 +1617,10 @@
   z-index: 3;
   box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.28), 0 2px 6px rgba(15, 23, 42, 0.35);
 }
+.race-dot-player.has-acorn {
+  border-color: #facc15;
+  box-shadow: 0 0 0 2.5px rgba(250, 204, 21, 0.62), 0 2px 6px rgba(15, 23, 42, 0.4);
+}
 .race-leg-lbl {
   font-size: 10px;
   font-weight: 800;

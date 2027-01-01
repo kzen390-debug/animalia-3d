@@ -3110,6 +3110,8 @@ function loadLevel(levelId) {
     HUD_DOM._state.legTxt = '';
     HUD_DOM._state.jPct = -1;
     HUD_DOM._state.jMax = null;
+    HUD_DOM._state.pAcorn = null;
+    HUD_DOM._state.rAcorn = null;
   }
   const timerEl = document.getElementById('timer-num');
   if (timerEl) timerEl.textContent = '00:00.0';
@@ -5002,29 +5004,53 @@ function stepPhysics(dt, time) {
             break;
           }
         }
-        let updraftOrSpringAhead = false;
+        // v1.0.78: Separate updraft thermal jump-in from flat spring-pad steering (run onto pad center instead of jumping over it)
+        let updraftAhead = false;
+        let flatSpringAhead = false;
+        let elevatedSpringAhead = false;
         if (goalTarget.y < rv.y - 46) {
           for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
             const ud = dynamicObjects.updrafts[ui].data;
             const ucx = ud.x + ud.w * 0.5;
             const udx = (ucx - rv.x) * dir;
             if (udx >= 18 && udx <= 160 && rv.y <= ud.y + 30 && rv.y >= ud.y - ud.h) {
-              updraftOrSpringAhead = true;
+              updraftAhead = true;
               break;
             }
           }
-          if (!updraftOrSpringAhead) {
+          if (!updraftAhead) {
             for (let pi = 0; pi < cachedPlatforms.length; pi++) {
               const p = cachedPlatforms[pi];
               if (p.collapsed || p.kind !== 'spring') continue;
               const scx = p.x + p.w * 0.5;
               const sdx = (scx - rv.x) * dir;
-              if (sdx >= 20 && sdx <= 145 && Math.abs(p.y - rv.y) <= 44) {
-                updraftOrSpringAhead = true;
-                break;
+              if (sdx >= 14 && sdx <= 135) {
+                if (Math.abs(p.y - rv.y) <= 22) { flatSpringAhead = true; break; }
+                if (p.y < rv.y - 22 && p.y >= rv.y - 125) { elevatedSpringAhead = true; break; }
               }
             }
           }
+        }
+
+        // v1.0.78: Edge ferry-timing brake when a moving platform is approaching across a gap
+        let waitForFerry = false;
+        if (rv.grounded && !groundNear) {
+          for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+            const p = cachedPlatforms[pi];
+            if (p.collapsed || !p.move || !p.dx) continue;
+            const fcx = p.x + p.w * 0.5;
+            const fdx = (fcx - rv.x) * dir;
+            if (fdx > 95 && fdx < 210 && Math.abs(p.y - rv.y) <= 68 && Math.sign(p.dx) === -dir) {
+              waitForFerry = true;
+              break;
+            }
+          }
+        }
+        if (waitForFerry && (rv.ferryWait || 0) < 0.65) {
+          rv.ferryWait = (rv.ferryWait || 0) + dt;
+          rv.vx *= Math.max(0, 1 - dt * 14);
+        } else {
+          rv.ferryWait = 0;
         }
 
         // v70: Proactive vine-gap jump targeting when a vine tip is reachable ahead over a gap
@@ -5039,10 +5065,10 @@ function stepPhysics(dt, time) {
           }
         }
 
-        if (rv.grounded && rv.jumpCd <= 0) {
+        if (rv.grounded && rv.jumpCd <= 0 && !(waitForFerry && rv.ferryWait < 0.65)) {
           const onShakingCrumble = !!(rv.ridingPlat && rv.ridingPlat.crumble && rv.ridingPlat.crumbleState === 'shaking');
-          const needClimb = (goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead;
-          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftOrSpringAhead || vineAhead || onShakingCrumble) {
+          const needClimb = !flatSpringAhead && ((goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead);
+          if (!groundNear || wallAhead || needClimb || boosterAhead || updraftAhead || elevatedSpringAhead || vineAhead || onShakingCrumble) {
             // v70: Inherit 55% of horizontal moving-platform velocity on rival ferry leaps
             if (rv.ridingPlat && rv.ridingPlat.dx) {
               const rPlatVx = Math.max(-240, Math.min(240, rv.ridingPlat.dx / _lastStepDt));
@@ -5097,6 +5123,14 @@ function stepPhysics(dt, time) {
           const prevPlatY = p.y - (p.dy || 0);
           if (rv.vy >= 0 && prevRY <= prevPlatY + 18 && rv.y >= p.y - 0.5) {
             if (!bestFloor || p.y < bestFloor.y) bestFloor = p;
+          } else if (rv.vy < 0 && !p.crumble && p.h >= 18) {
+            // v1.0.78: Solid ceiling headroom collision so rival never phases upward through overhangs
+            const prevPlatBot = prevPlatY + p.h;
+            const curPlatBot = p.y + p.h;
+            if (prevRY - 44 >= prevPlatBot - 10 && rv.y - 44 < curPlatBot) {
+              rv.y = curPlatBot + 44;
+              rv.vy = 0;
+            }
           }
         }
       }
@@ -5105,6 +5139,7 @@ function stepPhysics(dt, time) {
         if (bestFloor.kind === 'spring' && Math.abs(rv.x - (bestFloor.x + bestFloor.w * 0.5)) <= 26) {
           rv.vy = -760;
           rv.grounded = false;
+          rv.rollCd = Math.min(rv.rollCd || 0, 0.35);
           for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
             const tr = dynamicObjects.trampolines[ti];
             if (tr.platform === bestFloor) { tr.comp = 0.36; tr.vel = -2.0; break; }
@@ -5223,6 +5258,7 @@ function stepPhysics(dt, time) {
       const legTxt = player.hasAcorn ? 'Return!' : 'To Acorn';
       if (hs.pPct !== pStr) { hs.pPct = pStr; pDot.style.left = pStr; }
       if (hs.rPct !== rStr) { hs.rPct = rStr; rDot.style.left = rStr; }
+      if (hs.pAcorn !== !!player.hasAcorn) { hs.pAcorn = !!player.hasAcorn; pDot.classList.toggle('has-acorn', hs.pAcorn); }
       if (hs.rAcorn !== rv.hasAcorn) { hs.rAcorn = rv.hasAcorn; rDot.classList.toggle('has-acorn', rv.hasAcorn); }
       if (hs.fPct !== fStr) {
         hs.fPct = fStr;
@@ -7435,7 +7471,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.77',
+    version: '1.0.78',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
