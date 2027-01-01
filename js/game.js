@@ -786,7 +786,7 @@ const toWY = (py, levelH) => (levelH - py) * SCALE;
 
 let appMode = 'play'; // 'play' | 'studio'
 let gameScreen = 'loading'; // 'loading' | 'menu' | 'play'
-let raceCountdown = { active: false, timer: 0, lastBeat: 0, goWindow: 0, rocketUsed: false };
+let raceCountdown = { active: false, timer: 0, lastBeat: 0, goWindow: 0, rocketUsed: false, queuedRocket: false };
 let selectedHeroId = 'hamster';
 let studioModelId = 'hamster';
 let currentLevelId = 'tutorial-01';
@@ -3747,6 +3747,7 @@ function resetRaceCountdown() {
   raceCountdown.lastBeat = 0;
   raceCountdown.goWindow = 0;
   raceCountdown.rocketUsed = false;
+  raceCountdown.queuedRocket = false;
   const el = document.getElementById('race-countdown');
   if (el) el.classList.remove('show');
 }
@@ -3757,6 +3758,7 @@ function startRaceCountdown() {
   raceCountdown.lastBeat = 4;
   raceCountdown.goWindow = 0;
   raceCountdown.rocketUsed = false;
+  raceCountdown.queuedRocket = false;
   const el = document.getElementById('race-countdown');
   if (el) el.classList.add('show');
   updateRaceCountdownUI(3, 'GET READY', false);
@@ -3775,20 +3777,33 @@ function updateRaceCountdownUI(text, sub, isGo) {
   if (subEl) subEl.textContent = sub;
 }
 
+function fireRocketStartImpulse() {
+  raceCountdown.rocketUsed = true;
+  raceCountdown.queuedRocket = false;
+  raceCountdown.goWindow = 0;
+  const defaultDir = (activeLevel && activeLevel.acorn && activeLevel.acorn.x < player.x) ? -1 : 1;
+  const dir = keys.left && !keys.right ? -1 : (keys.right && !keys.left ? 1 : defaultDir);
+  player.vx = dir * 485;
+  player.facing = dir;
+  player.boostTrailTimer = 0.72;
+  player.exciteTimer = Math.max(player.exciteTimer || 0, 0.65);
+  spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.35, 0xfde047, 16, 4.2, { additive: true, grav: 1.5, scale0: 1.0, scaleEnd: 0.05, life: 0.55 });
+  spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.55, 'ROCKET START!', 'combo');
+  playTone(587, 0.12, 'triangle', 880, 0.22);
+  triggerHaptic(22);
+  return true;
+}
+
 function tryRocketStartBoost() {
   if (raceCountdown.rocketUsed) return false;
-  if (raceCountdown.goWindow > 0 || (raceCountdown.active && raceCountdown.timer <= 0.14)) {
-    raceCountdown.rocketUsed = true;
-    raceCountdown.goWindow = 0;
-    const defaultDir = (activeLevel && activeLevel.acorn && activeLevel.acorn.x < player.x) ? -1 : 1;
-    const dir = keys.left && !keys.right ? -1 : (keys.right && !keys.left ? 1 : defaultDir);
-    player.vx = dir * 485;
-    player.facing = dir;
-    player.boostTrailTimer = 0.72;
-    spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.35, 0xfde047, 16, 4.2, { additive: true, grav: 1.5, scale0: 1.0, scaleEnd: 0.05, life: 0.55 });
-    spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.55, 'ROCKET START!', 'combo');
-    playTone(587, 0.12, 'triangle', 880, 0.22);
-    triggerHaptic(22);
+  if (raceCountdown.goWindow > 0) {
+    return fireRocketStartImpulse();
+  }
+  // v1.0.86: Mobile-friendly 0.18s pre-GO queued ignition that fires in exact sync on GO!
+  if (raceCountdown.active && raceCountdown.timer <= 0.18 && !raceCountdown.queuedRocket) {
+    raceCountdown.queuedRocket = true;
+    playTone(740, 0.07, 'sine', 880, 0.14);
+    triggerHaptic(10);
     return true;
   }
   return false;
@@ -4131,6 +4146,7 @@ function stepPhysics(dt, time) {
       raceCountdown.goWindow = 0.28;
       updateRaceCountdownUI('GO!', 'RACE!', true);
       playTone(880, 0.18, 'triangle', 1046.5, 0.22);
+      if (raceCountdown.queuedRocket) fireRocketStartImpulse();
       if (dynamicObjects.rival && !dynamicObjects.rival.finished) {
         const rvStart = dynamicObjects.rival;
         const startDir = activeLevel.acorn && activeLevel.acorn.x < rvStart.x ? -1 : 1;
@@ -4924,13 +4940,17 @@ function stepPhysics(dt, time) {
   // Check Golden Acorn Pickup
   if (activeLevel.acorn && !player.hasAcorn && dynamicObjects.acornMesh) {
     if (Math.hypot(player.x - activeLevel.acorn.x, (player.y - 24) - activeLevel.acorn.y) < 52) {
-      player.hasAcorn = true; player.happyTimer = 1.3; triggerHaptic([16, 26, 22]);
+      player.hasAcorn = true; player.acornTime = levelTime; player.happyTimer = 1.3; triggerHaptic([16, 26, 22]);
       const ax = toWX(activeLevel.acorn.x), ay = toWY(activeLevel.acorn.y, activeLevel.height);
       spawnBurst(ax, ay + 0.25, 0xfbbf24, 14, 3.4, { additive: true, grav: 1.6, scale0: 1.1, scaleEnd: 0.05, life: 0.58 });
       addCamShake(0.11);
       triggerSquash(1.14, 1.0);
-      registerComboCollect(ax, ay + 1.0, 10, 'Acorn +10');
-      showToast('Golden Acorn collected! Bring it to the Burrow!');
+      const rvSplit = dynamicObjects.rival;
+      const splitBehind = (rvSplit && rvSplit.hasAcorn && typeof rvSplit.acornTime === 'number')
+        ? Math.max(0.1, levelTime - rvSplit.acornTime).toFixed(1)
+        : null;
+      registerComboCollect(ax, ay + 1.0, 10, splitBehind ? `ACORN (-${splitBehind}s)` : 'Acorn +10');
+      showToast(splitBehind ? `Golden Acorn collected! (${splitBehind}s behind ${rvSplit.label || 'Rival'} — sprint home!)` : 'Golden Acorn collected! Bring it to the Burrow!');
       updateQuestUI();
     }
   }
@@ -5295,12 +5315,28 @@ function stepPhysics(dt, time) {
       }
       if (!rv.hasAcorn && acornPt && Math.hypot(rv.x - acornPt.x, (rv.y - 24) - acornPt.y) < 58) {
         rv.hasAcorn = true;
+        rv.acornTime = levelTime;
         rv.bestY = rv.y;
         rv.stuckTimer = 0;
         rv.lastX = rv.x;
         rv.lastY = rv.y;
+        // v1.0.86: Crisp Acorn Turnaround Counter-Dash onto Leg 2 instead of coasting past the acorn
+        const turnDir = (holePt && Math.abs(holePt.x - rv.x) > 8) ? Math.sign(holePt.x - rv.x) : -(rv.facing || 1);
+        rv.facing = turnDir;
+        rv.vx = turnDir * 285 * (rv.speedMul || 1);
+        if (rv.grounded) rv.vy = Math.min(rv.vy, -220);
+        rv.rollCd = Math.min(rv.rollCd || 0, 0.55);
         if (rv.acornMesh) rv.acornMesh.visible = true;
-        spawnPopup(toWX(rv.x), toWY(rv.y, activeLevel.height) + 1.2, `${rv.label || 'RIVAL'} GOT ACORN!`, 'combo');
+        spawnBurst(toWX(rv.x), toWY(rv.y - 20, activeLevel.height), 0xfbbf24, 8, 2.6, { additive: true, grav: 1.6, scale0: 0.72, scaleEnd: 0.05, life: 0.42 });
+        const leadSec = (player.hasAcorn && typeof player.acornTime === 'number')
+          ? Math.max(0.1, levelTime - player.acornTime).toFixed(1)
+          : null;
+        spawnPopup(
+          toWX(rv.x),
+          toWY(rv.y, activeLevel.height) + 1.2,
+          leadSec ? `${rv.label || 'RIVAL'} ACORN (+${leadSec}s LEAD!)` : `${rv.label || 'RIVAL'} GOT ACORN!`,
+          'combo'
+        );
       } else if (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 64) {
         rv.finished = true;
         rv.finishTime = levelTime;
@@ -7619,7 +7655,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.85',
+    version: '1.0.86',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
