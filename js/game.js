@@ -6534,11 +6534,17 @@ function animate(now) {
     updateParticlePools(dt);
     for (let i = 0; i < dynamicObjects.trampolines.length; i++) {
       const tr = dynamicObjects.trampolines[i];
-      if (Math.abs(tr.comp) < 0.001 && Math.abs(tr.vel) < 0.005) continue;
+      const sBase = tr.baseScale;
+      if (Math.abs(tr.comp) < 0.001 && Math.abs(tr.vel) < 0.005) {
+        // v1.0.84: Subtle spring-loaded elastic micro-breath at rest
+        const breath = Math.sin(t * 2.8 + i * 1.3) * 0.016;
+        tr.mesh.scale.set(sBase * (1 - breath * 0.5), sBase * (1 + breath), sBase * (1 - breath * 0.5));
+        tr.mesh.position.y = tr.baseY;
+        continue;
+      }
       const force = -tr.comp * 190 - tr.vel * 12;
       tr.vel += force * dt;
       tr.comp += tr.vel * dt;
-      const sBase = tr.baseScale;
       tr.mesh.scale.set(sBase * (1 + tr.comp * 0.45), sBase * Math.max(0.55, 1 - tr.comp), sBase * (1 + tr.comp * 0.45));
       tr.mesh.position.y = tr.baseY - tr.comp * 0.14;
     }
@@ -7009,27 +7015,49 @@ function animate(now) {
         if (rj.hipR) rj.hipR.rotation.x = rvCountdownCrouch ? 0.28 : (rvCelebrate ? -Math.sin(t * 8.0) * 0.16 : -stride);
         if (rj.kneeL) rj.kneeL.rotation.x = rvCountdownCrouch ? 0.52 : Math.max(0, -stride * 0.85);
         if (rj.kneeR) rj.kneeR.rotation.x = rvCountdownCrouch ? 0.45 : Math.max(0, stride * 0.85);
+        const rvBoostFlight = !rvCelebrate && !rvCountdownCrouch && rv.rolling <= 0 && rv.boostCd > 0.12;
         if (rvCelebrate) {
           const cheer = Math.sin(t * 10.0) * 0.28;
           if (rj.shoulderL) { rj.shoulderL.rotation.x = -2.45 + cheer; rj.shoulderL.rotation.z = 0.28; }
           if (rj.shoulderR) { rj.shoulderR.rotation.x = -2.45 - cheer; rj.shoulderR.rotation.z = -0.28; }
           if (rj.elbowL) rj.elbowL.rotation.x = -0.32;
           if (rj.elbowR) rj.elbowR.rotation.x = -0.32;
+        } else if (rv.rolling > 0) {
+          // v1.0.84: Clean tucked limbs during rival Roll-Dash
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = -0.72; rj.shoulderL.rotation.z = -0.12; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = -0.72; rj.shoulderR.rotation.z = 0.12; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -1.18;
+          if (rj.elbowR) rj.elbowR.rotation.x = -1.18;
         } else if (rv.hasAcorn) {
           if (rj.shoulderL) { rj.shoulderL.rotation.x = -1.04; rj.shoulderL.rotation.z = -0.32; }
           if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.04; rj.shoulderR.rotation.z = 0.32; }
           if (rj.elbowL) rj.elbowL.rotation.x = -1.12;
           if (rj.elbowR) rj.elbowR.rotation.x = -1.12;
+        } else if (rvBoostFlight) {
+          // v1.0.84: Streamlined Boost-Dash flight pose through Wind-Jet Gates
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = 0.56; rj.shoulderL.rotation.z = 0.16; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.96; rj.shoulderR.rotation.z = -0.16; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -0.36;
+          if (rj.elbowR) rj.elbowR.rotation.x = -0.24;
         } else {
           if (rj.shoulderL) { rj.shoulderL.rotation.x = -stride * 0.85; rj.shoulderL.rotation.z = 0.12; }
           if (rj.shoulderR) { rj.shoulderR.rotation.x = stride * 0.85; rj.shoulderR.rotation.z = -0.12; }
           if (rj.elbowL) rj.elbowL.rotation.x = -0.35 - Math.abs(stride) * 0.35;
           if (rj.elbowR) rj.elbowR.rotation.x = -0.35 - Math.abs(stride) * 0.35;
         }
-        const earBounce = rvCountdownCrouch ? -0.26 : (rvCelebrate ? Math.abs(Math.sin(t * 9.0)) * 0.18 : (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005))));
+        if (rv.acornMesh && rv.hasAcorn) {
+          if (!rv.acornMesh.userData.baseCarryScale) rv.acornMesh.userData.baseCarryScale = rv.acornMesh.scale.x || 1.0;
+          rv.acornMesh.scale.setScalar(rv.acornMesh.userData.baseCarryScale * (rv.rolling > 0 ? 0.52 : 1.0));
+          rv._acornSparkleT = (rv._acornSparkleT || 0) - dt;
+          if (rv._acornSparkleT <= 0 && (Math.abs(rv.vx) > 140 || !rv.grounded)) {
+            rv._acornSparkleT = 0.28;
+            spawnBurst(toWX(rv.x), toWY(rv.y - 24, activeLevel.height) + 0.12, 0xfde047, 1, 0.78, { additive: true, grav: -0.5, scale0: 0.38, scaleEnd: 0.04, life: 0.30 });
+          }
+        }
+        const earBounce = rvCountdownCrouch ? -0.26 : (rvBoostFlight ? -0.46 : (rvCelebrate ? Math.abs(Math.sin(t * 9.0)) * 0.18 : (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005)))));
         if (rj.earL) rj.earL.rotation.x = -0.10 + earBounce;
-        if (rj.earR) rj.earR.rotation.x = -0.10 + (rvCountdownCrouch ? earBounce : -earBounce * 0.8);
-        if (rj.tail) rj.tail.rotation.y = Math.sin(t * (4.5 + (rvCelebrate ? 6.5 : spdNorm * 6))) * (rvCelebrate ? 0.45 : 0.32);
+        if (rj.earR) rj.earR.rotation.x = -0.10 + ((rvCountdownCrouch || rvBoostFlight) ? earBounce : -earBounce * 0.8);
+        if (rj.tail) rj.tail.rotation.y = rvBoostFlight ? (Math.sin(t * 16.0) * 0.08) : (Math.sin(t * (4.5 + (rvCelebrate ? 6.5 : spdNorm * 6))) * (rvCelebrate ? 0.45 : 0.32));
         const rvTurbo = (rv.boostCd > 0 || rv.rolling > 0) ? 1.0 : 0.0;
         const rvRibBase = -0.15 - spdNorm * 0.55 - rvTurbo * 0.38;
         const rvRibFreq = 14 + rvTurbo * 10;
@@ -7076,20 +7104,26 @@ function animate(now) {
       }
     }
     if (dynamicObjects.boostRings.length > 0) {
+      const pWxB = toWX(player.x), pWyB = toWY(player.y - 24, activeLevel.height);
+      const rvB = dynamicObjects.rival;
+      const rWxB = rvB ? toWX(rvB.x) : 9999, rWyB = rvB ? toWY(rvB.y - 24, activeLevel.height) : 9999;
       for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
         const bo = dynamicObjects.boostRings[bi];
         if (!bo.mesh) continue;
+        // v1.0.84: Proximity readiness spool-up when either racer approaches within 4.2 world units
+        const dBoost = Math.min(Math.hypot(pWxB - bo.wx, pWyB - bo.wy), Math.hypot(rWxB - bo.wx, rWyB - bo.wy));
+        const bProx = Math.max(0, Math.min(1, 1.0 - dBoost / 4.2));
         const hoverY = bo.wy + Math.sin(t * 2.5 + bo.phase) * 0.10;
-        const sc = 1.0 + Math.sin(bo.pop * Math.PI) * 0.32;
+        const sc = 1.0 + bProx * 0.07 + Math.sin(bo.pop * Math.PI) * 0.32;
         bo.mesh.position.set(bo.wx, hoverY, 0);
         bo.mesh.scale.setScalar(sc);
-        if (bo.innerMesh) bo.innerMesh.rotation.x = t * (2.2 + bo.pop * 5.0) + bo.phase;
+        if (bo.innerMesh) bo.innerMesh.rotation.x = t * (2.2 + bProx * 3.2 + bo.pop * 5.0) + bo.phase;
         if (bo.chevrons) {
-          const chevRate = 1.8 + bo.pop * 1.8;
+          const chevRate = 1.8 + bProx * 1.4 + bo.pop * 1.8;
           for (let ci = 0; ci < bo.chevrons.length; ci++) {
             const p = ((t * chevRate + bo.phase + ci * 0.5) % 1.0);
             bo.chevrons[ci].position.x = -0.34 + p * 0.72;
-            const cSc = (0.65 + Math.sin(p * Math.PI) * 0.45) * (1.0 + bo.pop * 0.25);
+            const cSc = (0.65 + Math.sin(p * Math.PI) * 0.45) * (1.0 + bProx * 0.14 + bo.pop * 0.25);
             bo.chevrons[ci].scale.setScalar(cSc);
           }
         }
@@ -7590,7 +7624,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.83',
+    version: '1.0.84',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
