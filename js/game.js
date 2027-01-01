@@ -5080,7 +5080,8 @@ function stepPhysics(dt, time) {
       const surfSpdMul = surfKind === 'ice' ? 1.07 : (surfKind === 'chocolate' ? 0.86 : 1.0);
       const baseSpd = rv.rolling > 0 ? (375 * (rv.speedMul || 1)) : (252 * rubber * (rv.speedMul || 1) * finalSprint * surfSpdMul);
       const targetSpd = dir * baseSpd;
-      const steerRate = rv.boostCd > 0.12 ? 1.4 : (rv.rolling > 0 ? 12 : (surfKind === 'ice' ? 3.8 : (surfKind === 'chocolate' ? 11.0 : 8.5)));
+      // v1.0.90: Preserve diagonal wall-kick separation arc (wallKickCd > 0.14) alongside booster/roll-jump aero glide
+      const steerRate = rv.boostCd > 0.12 ? 1.4 : (rv.wallKickCd > 0.14 ? 1.8 : (rv.rolling > 0 ? 12 : (surfKind === 'ice' ? 3.8 : (surfKind === 'chocolate' ? 11.0 : 8.5))));
       rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * steerRate);
       rv.vy = Math.min(780, rv.vy + 1520 * dt);
 
@@ -5089,6 +5090,14 @@ function stepPhysics(dt, time) {
         if (rv.x >= ud.x - 8 && rv.x <= ud.x + ud.w + 8 && rv.y <= ud.y + 24 && rv.y >= ud.y - ud.h) {
           rv.vy = Math.max(-460, rv.vy - (ud.force + 350) * dt);
           rv.grounded = false;
+          // v1.0.90: Updraft apex-exit horizontal kick so rival vaults cleanly onto upper ledges
+          if (rv.y <= ud.y - ud.h + 52 && dir !== 0 && (rv.boostCd || 0) <= 0) {
+            const rvUpdraftCrest = 315 * (rv.speedMul || 1);
+            rv.vx = dir * Math.max(Math.abs(rv.vx), rvUpdraftCrest);
+            rv.vy = Math.min(rv.vy, -320);
+            rv.boostCd = 0.24;
+            spawnBurst(toWX(rv.x), toWY(rv.y - 16, activeLevel.height), 0xbae6fd, 4, 2.0, { additive: true, grav: 0.6, scale0: 0.52, scaleEnd: 0.04, life: 0.26 });
+          }
         }
       }
       // v70: Rival Booster-Gate cooldown, wind-jet burst VFX & chain-dash rollCd reset
@@ -5253,7 +5262,15 @@ function stepPhysics(dt, time) {
               const rPlatVx = Math.max(-240, Math.min(240, rv.ridingPlat.dx / _lastStepDt));
               rv.vx = Math.max(-440, Math.min(440, rv.vx + rPlatVx * 0.55));
             }
-            rv.vy = ((needClimb || boosterAhead || vineAhead) ? -640 : -600) * (rv.jumpMul || 1);
+            const rvWasRolling = rv.rolling > 0.04;
+            rv.vy = ((needClimb || boosterAhead || vineAhead) ? -640 : (rvWasRolling ? -625 : -600)) * (rv.jumpMul || 1);
+            if (rvWasRolling) {
+              // v1.0.90: Preserve Roll-Jump momentum burst into the air with low-drag aero arc
+              const rjDir = Math.sign(rv.vx) || dir || rv.facing || 1;
+              rv.vx = rjDir * Math.max(Math.abs(rv.vx), 395 * (rv.speedMul || 1));
+              rv.boostCd = Math.max(rv.boostCd || 0, 0.34);
+              spawnBurst(toWX(rv.x), toWY(rv.y, activeLevel.height) + 0.14, 0x38bdf8, 5, 2.4, { additive: true, grav: 1.8, scale0: 0.58, scaleEnd: 0.04, life: 0.28 });
+            }
             rv.grounded = false;
             rv.rolling = 0;
             rv.jumpCd = (boosterAhead || vineAhead) ? 0.44 : 0.38;
@@ -7741,7 +7758,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.89',
+    version: '1.0.90',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
