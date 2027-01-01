@@ -3216,7 +3216,7 @@ function loadLevel(levelId) {
       }
       fanGrp.add(rotor);
       worldGroup.add(fanGrp);
-      dynamicObjects.updraftFans.push({ group: fanGrp, rotor });
+      dynamicObjects.updraftFans.push({ group: fanGrp, rotor, baseY: uwy - 0.16, boostSpin: 0 });
 
       for (let si = 0; si < STREAMS_PER; si++) {
         const ang = (si / STREAMS_PER) * Math.PI * 2;
@@ -6265,13 +6265,22 @@ function animate(now) {
       let elRT = -(0.52 * idleW + (0.64 + Math.max(0, -sinElbR) * 0.80) * A.runW + (0.36 * riseW + 0.45 * apexW + 0.34 * fallW) + 1.18 * A.rollW + 0.42 * A.landCushion);
 
       if (carryingAcorn) {
-        // Hold the Golden Acorn tightly cradled against chest with both front paws hugging around it!
+        // v1.0.76: One-handed vine grip + chest cradle when swinging with the Golden Acorn!
         const carryBob = Math.sin(player.runPhase * 2) * 0.05 * A.runW + Math.sin(t * 3.0) * 0.025 * idleW;
-        shLT = -1.06 + carryBob;
-        shRT = -1.06 + carryBob;
-        armOutT = -0.34;
-        elLT = -1.16;
-        elRT = -1.16;
+        if (vineW > 0.15) {
+          shLT = -1.06 * (1 - vineW) + (-2.42) * vineW + carryBob * (1 - vineW);
+          shRT = -1.08 + carryBob * 0.5;
+          armOutT = -0.34 * (1 - vineW) + (-0.12) * vineW;
+          elLT = -1.16 * (1 - vineW) + (-0.34) * vineW;
+          elRT = -1.18;
+        } else {
+          // Hold the Golden Acorn tightly cradled against chest with both front paws hugging around it!
+          shLT = -1.06 + carryBob;
+          shRT = -1.06 + carryBob;
+          armOutT = -0.34;
+          elLT = -1.16;
+          elRT = -1.16;
+        }
       } else if (player.plantTimer > 0) {
         // Rapid two-paw digging & patting soil animation!
         const dig = Math.sin(t * 28.0);
@@ -6593,7 +6602,11 @@ function animate(now) {
       dynamicObjects.acornLight.intensity = 1.2 + Math.sin(t * 4.5) * 0.25;
     }
     if (dynamicObjects.burrowLight) {
-      dynamicObjects.burrowLight.intensity = 1.75 + Math.sin(t * 6.5) * 0.26;
+      // v1.0.76: Energized golden-warm finish beacon when carrying the Golden Acorn home (Leg 2)
+      const acornHomeReady = Boolean(player.hasAcorn && activeLevel.id !== 'home');
+      dynamicObjects.burrowLight.intensity = acornHomeReady
+        ? (2.65 + Math.sin(t * 8.5) * 0.45 + Math.sin(t * 17.0) * 0.18)
+        : (1.75 + Math.sin(t * 6.5) * 0.26);
     }
     // Cozy rising chimney smoke wisps from the storybook burrow cottage (reuses dustIM pool — 0 extra draw calls)
     if (dynamicObjects.burrowMesh) {
@@ -6702,10 +6715,25 @@ function animate(now) {
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
-    // v59: Spin 3D wind-fan rotors & animate rising wind particles
+    // v59 + v1.0.76: Reactive 3D wind-fan rotors (2.15x RPM surge + air-thrust shimmer when player/rival rides thermal)
     if (dynamicObjects.updraftFans && dynamicObjects.updraftFans.length > 0) {
+      const rvFan = dynamicObjects.rival;
+      const fanLerp = 1 - Math.exp(-8 * dt);
       for (let fi = 0; fi < dynamicObjects.updraftFans.length; fi++) {
-        dynamicObjects.updraftFans[fi].rotor.rotation.y += dt * 18.0;
+        const fan = dynamicObjects.updraftFans[fi];
+        const uo = dynamicObjects.updrafts ? dynamicObjects.updrafts[fi] : null;
+        let occupied = false;
+        if (uo && uo.data) {
+          const ud = uo.data;
+          const halfW = ud.w * 0.5 + 18;
+          if (player.inUpdraft && Math.abs(player.x - ud.x) <= halfW) occupied = true;
+          else if (rvFan && !rvFan.grounded && Math.abs(rvFan.x - ud.x) <= halfW && rvFan.y <= ud.y + 12 && rvFan.y >= ud.y - ud.h - 24) occupied = true;
+        }
+        fan.boostSpin = (fan.boostSpin || 0) + ((occupied ? 1 : 0) - (fan.boostSpin || 0)) * fanLerp;
+        fan.rotor.rotation.y += dt * (18.0 + fan.boostSpin * 20.7);
+        if (fan.baseY !== undefined) {
+          fan.group.position.y = fan.baseY + Math.sin(t * 36.0 + fi) * 0.018 * fan.boostSpin;
+        }
       }
     }
     if (dynamicObjects.updraftParticlesIM && dynamicObjects.updrafts.length > 0) {
@@ -6731,29 +6759,39 @@ function animate(now) {
       }
       pIM.instanceMatrix.needsUpdate = true;
     }
-    // v64: Animate Dual-Ring Golden Acorn Sparkle Beacon & Burrow Finish-Line Arch Bunting
+    // v64 + v1.0.76: Proximity-Resonant Golden Acorn Beacon & Leg-2 Victory-Gust Burrow Finish Arch
     if (dynamicObjects.acornHalo) {
       dynamicObjects.acornHalo.visible = !player.hasAcorn;
       if (!player.hasAcorn) {
-        dynamicObjects.acornHalo.rotation.z = t * 2.1;
-        dynamicObjects.acornHalo.rotation.y = t * 1.3;
+        const hPos = dynamicObjects.acornHalo.position;
+        const pwx = toWX(player.x);
+        const pwy = toWY(player.y, activeLevel.height);
+        const prox = Math.max(0, 1 - Math.hypot(pwx - hPos.x, pwy - hPos.y) / 8.0);
+        const sp = (dynamicObjects.acornHalo.userData.spinPhase || 0) + dt * (1.0 + prox * 1.15);
+        dynamicObjects.acornHalo.userData.spinPhase = sp;
+        dynamicObjects.acornHalo.rotation.z = sp * 2.1;
+        dynamicObjects.acornHalo.rotation.y = sp * 1.3;
         if (dynamicObjects.acornHalo.userData && dynamicObjects.acornHalo.userData.innerRing) {
-          dynamicObjects.acornHalo.userData.innerRing.rotation.z = -t * 3.1;
-          dynamicObjects.acornHalo.userData.innerRing.rotation.x = Math.PI * 0.42 + Math.sin(t * 2.2) * 0.18;
+          dynamicObjects.acornHalo.userData.innerRing.rotation.z = -sp * 3.1;
+          dynamicObjects.acornHalo.userData.innerRing.rotation.x = Math.PI * 0.42 + Math.sin(sp * 2.2) * (0.18 + prox * 0.12);
         }
-        const hPulse = 1.0 + Math.sin(t * 4.2) * 0.08;
+        const hPulse = 1.0 + prox * 0.10 + Math.sin(t * (4.2 + prox * 2.8)) * (0.08 + prox * 0.06);
         dynamicObjects.acornHalo.scale.setScalar(hPulse);
       }
     }
     if (dynamicObjects.burrowPennants && dynamicObjects.burrowPennants.length) {
+      const homeSprint = Boolean(player.hasAcorn && activeLevel.id !== 'home');
+      const gustSpeed = homeSprint ? 1.60 : 1.0;
+      const gustAmp = homeSprint ? 1.45 : 1.0;
       for (let pi = 0; pi < dynamicObjects.burrowPennants.length; pi++) {
         const bp = dynamicObjects.burrowPennants[pi];
+        bp.wavePhase = (bp.wavePhase !== undefined ? bp.wavePhase : bp.phase) + dt * (bp.isBunting ? 4.2 : 3.6) * gustSpeed;
         if (bp.isBunting) {
-          bp.pivot.rotation.x = Math.sin(t * 4.2 + bp.phase) * 0.22;
-          bp.pivot.rotation.z = Math.cos(t * 2.8 + bp.phase) * 0.08;
+          bp.pivot.rotation.x = Math.sin(bp.wavePhase) * 0.22 * gustAmp;
+          bp.pivot.rotation.z = Math.cos(bp.wavePhase * 0.67) * 0.08 * gustAmp;
         } else {
-          bp.pivot.rotation.y = Math.sin(t * 3.6 + bp.phase) * 0.24;
-          bp.pivot.rotation.z = Math.sin(t * 2.4 + bp.phase) * 0.06;
+          bp.pivot.rotation.y = Math.sin(bp.wavePhase) * 0.24 * gustAmp;
+          bp.pivot.rotation.z = Math.sin(bp.wavePhase * 0.67) * 0.06 * gustAmp;
         }
       }
     }
@@ -7376,7 +7414,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.75',
+    version: '1.0.76',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
