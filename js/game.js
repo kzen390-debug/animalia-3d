@@ -4390,6 +4390,7 @@ function stepPhysics(dt, time) {
   if (player.skidDustTimer > 0) player.skidDustTimer -= dt;
   if (player.rollBufferTimer > 0) player.rollBufferTimer -= dt;
   if (player.rollCooldown > 0) player.rollCooldown -= dt;
+  if (player.updraftCrestCd > 0) player.updraftCrestCd = Math.max(0, player.updraftCrestCd - dt);
   if (player.rollBufferTimer > 0 && player.rollCooldown <= 0 && player.rolling <= 0) {
     player.rollBufferTimer = 0;
     performRoll();
@@ -4520,8 +4521,9 @@ function stepPhysics(dt, time) {
   } else {
     player.wallDustTimer = 0;
   }
+  // v1.0.91: Holding Down while wall-sliding enables a crisp controlled fast-slide down vertical shafts
   let grav = (player.wallDir !== 0 && falling)
-    ? PHYS.wallSlideGrav
+    ? (keys.down ? PHYS.wallSlideGrav * 2.15 : PHYS.wallSlideGrav)
     : (falling ? PHYS.fallGrav : PHYS.riseGrav);
   if (nearApex && player.wallDir === 0) grav *= PHYS.apexGravMul;
   const isFastFalling = Boolean(keys.down && !player.grounded && !player.onVine && player.wallDir === 0 && player.vy > -40);
@@ -4569,6 +4571,17 @@ function stepPhysics(dt, time) {
           triggerHaptic(12);
           spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.0, 'UPDRAFT', 'combo');
         }
+        // v1.0.91: Updraft Crest-Exit Vault when holding Left/Right near the top 56px of the wind column
+        const crestDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+        if (player.y <= ud.y - ud.h + 56 && crestDir !== 0 && (player.updraftCrestCd || 0) <= 0) {
+          player.vx = crestDir * Math.max(Math.abs(player.vx), 325 * speedMul);
+          player.vy = Math.min(player.vy, -330);
+          player.updraftCrestCd = 0.45;
+          player.boostTrailTimer = Math.max(player.boostTrailTimer || 0, 0.24);
+          triggerSquash(1.14, 1.0);
+          triggerHaptic(8);
+          spawnBurst(toWX(player.x), toWY(player.y - 16, activeLevel.height), 0xbae6fd, 5, 2.2, { additive: true, grav: 0.5, scale0: 0.55, scaleEnd: 0.04, life: 0.28 });
+        }
         if (Math.random() < dt * 16) {
           spawnBurst(toWX(player.x + (Math.random() - 0.5) * 40), toWY(player.y, activeLevel.height) + 0.08, 0xe0f2fe, 1, 1.8, { additive: true, grav: -4.2, scale0: 0.55, scaleEnd: 0.04, life: 0.40 });
         }
@@ -4579,13 +4592,20 @@ function stepPhysics(dt, time) {
   // v47: Air-Dash Boost Star Rings (directional burst launch + sparkle ring pop)
   if (dynamicObjects.boostRings.length > 0 && !player.onVine) {
     const pMidY = player.y - player.h * 0.5;
+    const prevMidX = (typeof player.prevX === 'number') ? player.prevX : player.x;
+    const prevMidY = ((typeof player.prevY === 'number') ? player.prevY : player.y) - player.h * 0.5;
+    const segX = player.x - prevMidX;
+    const segY = pMidY - prevMidY;
+    const segLenSq = segX * segX + segY * segY;
     for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
       const bo = dynamicObjects.boostRings[bi];
       if (bo.cooldown > 0) bo.cooldown = Math.max(0, bo.cooldown - dt);
       if (bo.pop > 0) bo.pop = Math.max(0, bo.pop - dt * 2.6);
       if (bo.cooldown <= 0) {
-        const dx = player.x - bo.data.x;
-        const dy = pMidY - bo.data.y;
+        // v1.0.91: Swept segment-to-circle Booster-Gate check prevents high-speed tunneling on frame spikes
+        const tProj = segLenSq > 1e-4 ? Math.max(0, Math.min(1, ((bo.data.x - prevMidX) * segX + (bo.data.y - prevMidY) * segY) / segLenSq)) : 1;
+        const dx = (prevMidX + segX * tProj) - bo.data.x;
+        const dy = (prevMidY + segY * tProj) - bo.data.y;
         if (dx * dx + dy * dy <= 36 * 36) {
           bo.cooldown = 1.15;
           bo.pop = 1.0;
@@ -4618,6 +4638,7 @@ function stepPhysics(dt, time) {
     player.boostTrailTimer = Math.max(0, player.boostTrailTimer - dt);
     if (player.grounded || player.onVine) {
       player.boostTrailTimer = 0;
+    player.updraftCrestCd = 0;
     } else if (Math.random() < dt * 26) {
       const col = Math.random() < 0.55 ? 0xfde047 : 0x38bdf8;
       spawnBurst(
@@ -4747,6 +4768,7 @@ function stepPhysics(dt, time) {
     player.coyoteTimer = 0;
     player.jumpBufferTimer = 0;
     player.jumpCutAllowed = false;
+    if (superBounce) player.rollCooldown = 0;
     player.onSurface = 'spring';
     if (!player.touchedSurfaces.has('spring')) {
       player.touchedSurfaces.add('spring');
@@ -7758,7 +7780,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.90',
+    version: '1.0.91',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
