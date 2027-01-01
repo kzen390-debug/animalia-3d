@@ -559,6 +559,7 @@ if (typeof renderer !== 'undefined' && renderer && renderer.domElement) {
   }, false);
   renderer.domElement.addEventListener('webglcontextrestored', () => {
     webglContextLost = false;
+    if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
     if (typeof resize === 'function') resize();
     if (typeof applyNodeGraphParams === 'function') applyNodeGraphParams();
   }, false);
@@ -1929,49 +1930,16 @@ function buildMeadowBackdrop(level) {
   addInstanced(cardGeo, pineLeafSun, leafBuckets.pineSun, 0.18);
   addInstanced(cardGeo, pineLeafShade, leafBuckets.pineShade, 0.16);
 
-  // v28/v41: Stage-aware instanced wind-blown meadow leaves OR Frostbite alpine snowflakes (1 draw call)
-  const isFrostStage = level.id === 'stage-07';
-  const leafGeo = new THREE.CircleGeometry(isFrostStage ? 0.08 : 0.09, isFrostStage ? 6 : 5);
-  const leafColors = isFrostStage
-    ? ['#ffffff', '#e0f2fe', '#bae6fd', '#f0f9ff']
-    : ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
-  const leafMat = isFrostStage
-    ? new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
-    : new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
-  const leafCount = isFrostStage ? (isMobileViewport() ? 18 : 34) : (isMobileViewport() ? 6 : 14);
-  const windLeavesIM = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
-  const _lc = new THREE.Color();
-  for (let i = 0; i < leafCount; i++) {
-    const lx = Math.random() * (worldW + 10) - 4;
-    const ly = 2 + Math.random() * 11;
-    const lz = (Math.random() - 0.5) * 6;
-    const sx = isFrostStage ? 0.88 : 1.4;
-    const sy = isFrostStage ? 0.88 : 0.58;
-    _tmpObj3D.position.set(lx, ly, lz);
-    _tmpObj3D.rotation.set(0, 0, 0);
-    _tmpObj3D.scale.set(sx, sy, 1);
-    _tmpObj3D.updateMatrix();
-    windLeavesIM.setMatrixAt(i, _tmpObj3D.matrix);
-    _lc.set(leafColors[i % leafColors.length]);
-    windLeavesIM.setColorAt(i, _lc);
-    dynamicObjects.windLeaves.push({
-      x: lx, y: ly, z: lz, rx: 0, rz: 0, sx, sy,
-      vx: isFrostStage ? (0.28 + Math.random() * 0.35) : (0.55 + Math.random() * 0.55),
-      vy: isFrostStage ? -(0.42 + Math.random() * 0.36) : -(0.18 + Math.random() * 0.25),
-      spin: isFrostStage ? (0.7 + Math.random() * 1.1) : (1.4 + Math.random() * 2.2),
-      phase: Math.random() * 6.28
-    });
-  }
-  windLeavesIM.instanceMatrix.needsUpdate = true;
-  if (windLeavesIM.instanceColor) windLeavesIM.instanceColor.needsUpdate = true;
-  worldGroup.add(windLeavesIM);
-  dynamicObjects.windLeavesIM = windLeavesIM;
-
-  // Subtle feathered sunbeam shafts (soft atmospheric glow, no harsh diagonal sky stripes)
-  dynamicObjects.godRays = [];
-  const rayCount = isMobileViewport() ? 2 : 4;
-  for (let i = 0; i < rayCount; i++) {
-    const rayGeo = new THREE.ConeGeometry(3.8 + (i % 2) * 0.9, 26, 28, 1, true);
+  // v28/v41 + v1.0.93: Hoisted atmospheric shaders & shared geometries (zero GLSL recompilation on stage switch)
+  if (!buildMeadowBackdrop._atmosShared) {
+    const leafGeoFrost = new THREE.CircleGeometry(0.08, 6);
+    const leafGeoMeadow = new THREE.CircleGeometry(0.09, 5);
+    const rayGeoA = new THREE.ConeGeometry(3.8, 26, 28, 1, true);
+    const rayGeoB = new THREE.ConeGeometry(4.7, 26, 28, 1, true);
+    const sunGlowGeo = new THREE.PlaneGeometry(38, 22);
+    for (const g of [leafGeoFrost, leafGeoMeadow, rayGeoA, rayGeoB, sunGlowGeo]) SHARED_GEOS.add(g);
+    const leafMatFrost = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, transparent: true, opacity: 0.88 });
+    const leafMatMeadow = new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
     const rayMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -2002,30 +1970,114 @@ function buildMeadowBackdrop(level) {
         }
       `
     });
-    const ray = new THREE.Mesh(rayGeo, rayMat);
+    const sunGlowMat = new THREE.MeshBasicMaterial({
+      map: PROC_TEX.pollenDot,
+      color: 0xfff3c4,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false
+    });
+    const moteMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uMap: { value: PROC_TEX.pollenDot },
+        uTime: skyUniforms.uTime,
+        uColor: { value: new THREE.Color('#ffe8a3') },
+        uSize: { value: 6.4 }
+      },
+      vertexShader: `
+        attribute float aPhase;
+        attribute float aSpeed;
+        uniform float uTime;
+        uniform float uSize;
+        varying float vTwinkle;
+        void main() {
+          vec3 p = position;
+          p.x += sin(uTime * 0.42 * aSpeed + aPhase) * 0.45;
+          p.y += sin(uTime * 0.65 * aSpeed + aPhase * 1.7) * 0.28;
+          vTwinkle = 0.35 + 0.65 * sin(uTime * 1.8 * aSpeed + aPhase * 2.3);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_PointSize = clamp(uSize * (12.0 / max(2.0, -mv.z)), 1.5, 7.5);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        uniform vec3 uColor;
+        varying float vTwinkle;
+        void main() {
+          vec4 tex = texture2D(uMap, gl_PointCoord);
+          float core = smoothstep(0.18, 0.92, tex.a);
+          gl_FragColor = vec4(uColor, core * vTwinkle * 0.32);
+        }
+      `
+    });
+    for (const m of [leafMatFrost, leafMatMeadow, rayMat, sunGlowMat, moteMat]) m.userData.shared = true;
+    buildMeadowBackdrop._atmosShared = {
+      leafGeoFrost, leafGeoMeadow, leafMatFrost, leafMatMeadow,
+      rayGeoA, rayGeoB, rayMat, sunGlowGeo, sunGlowMat, moteMat,
+      scratchCol: new THREE.Color()
+    };
+  }
+  const AS = buildMeadowBackdrop._atmosShared;
+  const isFrostStage = level.id === 'stage-07';
+  const leafColors = isFrostStage
+    ? ['#ffffff', '#e0f2fe', '#bae6fd', '#f0f9ff']
+    : ['#65a30d', '#ca8a04', '#b45309', '#4d7c0f'];
+  const leafCount = isFrostStage ? (isMobileViewport() ? 18 : 34) : (isMobileViewport() ? 6 : 14);
+  const windLeavesIM = new THREE.InstancedMesh(isFrostStage ? AS.leafGeoFrost : AS.leafGeoMeadow, isFrostStage ? AS.leafMatFrost : AS.leafMatMeadow, leafCount);
+  const _lc = AS.scratchCol;
+  for (let i = 0; i < leafCount; i++) {
+    const lx = Math.random() * (worldW + 10) - 4;
+    const ly = 2 + Math.random() * 11;
+    const lz = (Math.random() - 0.5) * 6;
+    const sx = isFrostStage ? 0.88 : 1.4;
+    const sy = isFrostStage ? 0.88 : 0.58;
+    _tmpObj3D.position.set(lx, ly, lz);
+    _tmpObj3D.rotation.set(0, 0, 0);
+    _tmpObj3D.scale.set(sx, sy, 1);
+    _tmpObj3D.updateMatrix();
+    windLeavesIM.setMatrixAt(i, _tmpObj3D.matrix);
+    _lc.set(leafColors[i % leafColors.length]);
+    windLeavesIM.setColorAt(i, _lc);
+    dynamicObjects.windLeaves.push({
+      x: lx, y: ly, z: lz, rx: 0, rz: 0, sx, sy,
+      vx: isFrostStage ? (0.28 + Math.random() * 0.35) : (0.55 + Math.random() * 0.55),
+      vy: isFrostStage ? -(0.42 + Math.random() * 0.36) : -(0.18 + Math.random() * 0.25),
+      spin: isFrostStage ? (0.7 + Math.random() * 1.1) : (1.4 + Math.random() * 2.2),
+      phase: Math.random() * 6.28
+    });
+  }
+  windLeavesIM.instanceMatrix.needsUpdate = true;
+  if (windLeavesIM.instanceColor) windLeavesIM.instanceColor.needsUpdate = true;
+  worldGroup.add(windLeavesIM);
+  dynamicObjects.windLeavesIM = windLeavesIM;
+
+  // Subtle feathered sunbeam shafts (shared compiled ShaderMaterial + shared ConeGeometries)
+  dynamicObjects.godRays = [];
+  const rayCount = isMobileViewport() ? 2 : 4;
+  for (let i = 0; i < rayCount; i++) {
+    const ray = new THREE.Mesh((i % 2 === 0) ? AS.rayGeoA : AS.rayGeoB, AS.rayMat);
     ray.position.set(i * (worldW / 3.4) + 3, 11.2, -5.5 - (i % 2) * 2.5);
     ray.rotation.z = -0.32;
     worldGroup.add(ray);
     dynamicObjects.godRays.push(ray);
   }
 
-  // Warm sunlit horizon glow behind distant rolling ridge (1 draw call, zero FBM)
-  const sunGlowMat = new THREE.MeshBasicMaterial({
-    map: PROC_TEX.pollenDot,
-    color: shaderState.sunset ? 0xffb36b : 0xfff3c4,
-    transparent: true,
-    opacity: shaderState.sunset ? 0.34 : 0.22,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    fog: false
-  });
-  const sunGlow = new THREE.Mesh(new THREE.PlaneGeometry(38, 22), sunGlowMat);
+  // Warm sunlit horizon glow behind distant rolling ridge (1 draw call, shared geometry & material)
+  AS.sunGlowMat.color.setHex(shaderState.sunset ? 0xffb36b : 0xfff3c4);
+  AS.sunGlowMat.opacity = shaderState.sunset ? 0.34 : 0.22;
+  const sunGlow = new THREE.Mesh(AS.sunGlowGeo, AS.sunGlowMat);
   sunGlow.position.set(worldW * 0.62, 11.5, -52);
   sunGlow.renderOrder = -1;
   worldGroup.add(sunGlow);
   dynamicObjects.sunGlow = sunGlow;
 
-  // Vertex-animated delicate sunlit meadow pollen motes (small crisp specks, never giant blurry blobs!)
+  // Vertex-animated delicate sunlit meadow pollen motes (shared compiled ShaderMaterial)
   const moteCount = isMobileViewport() ? 36 : 68;
   const motePos = new Float32Array(moteCount * 3);
   const motePhase = new Float32Array(moteCount);
@@ -2041,44 +2093,9 @@ function buildMeadowBackdrop(level) {
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   moteGeo.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
   moteGeo.setAttribute('aSpeed', new THREE.BufferAttribute(moteSpeed, 1));
-  const moteMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uMap: { value: PROC_TEX.pollenDot },
-      uTime: skyUniforms.uTime,
-      uColor: { value: new THREE.Color(shaderState.sunset ? '#ffd090' : '#ffe8a3') },
-      uSize: { value: isMobileViewport() ? 4.8 : 6.4 }
-    },
-    vertexShader: `
-      attribute float aPhase;
-      attribute float aSpeed;
-      uniform float uTime;
-      uniform float uSize;
-      varying float vTwinkle;
-      void main() {
-        vec3 p = position;
-        p.x += sin(uTime * 0.42 * aSpeed + aPhase) * 0.45;
-        p.y += sin(uTime * 0.65 * aSpeed + aPhase * 1.7) * 0.28;
-        vTwinkle = 0.35 + 0.65 * sin(uTime * 1.8 * aSpeed + aPhase * 2.3);
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = clamp(uSize * (12.0 / max(2.0, -mv.z)), 1.5, 7.5);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: `
-      uniform sampler2D uMap;
-      uniform vec3 uColor;
-      varying float vTwinkle;
-      void main() {
-        vec4 tex = texture2D(uMap, gl_PointCoord);
-        float core = smoothstep(0.18, 0.92, tex.a);
-        gl_FragColor = vec4(uColor, core * vTwinkle * 0.32);
-      }
-    `
-  });
-  const pollen = new THREE.Points(moteGeo, moteMat);
+  AS.moteMat.uniforms.uColor.value.set(shaderState.sunset ? '#ffd090' : '#ffe8a3');
+  AS.moteMat.uniforms.uSize.value = isMobileViewport() ? 4.8 : 6.4;
+  const pollen = new THREE.Points(moteGeo, AS.moteMat);
   worldGroup.add(pollen);
   dynamicObjects.pollenPoints = pollen;
 
@@ -6834,8 +6851,8 @@ function animate(now) {
     for (let i = 0; i < dynamicObjects.godRays.length; i++) {
       const r = dynamicObjects.godRays[i];
       r.rotation.z = -0.34 + Math.sin(t * 0.45 + i) * 0.035;
-      if (r.material && r.material.uniforms && r.material.uniforms.uOpacity) {
-        r.material.uniforms.uOpacity.value = 0.026 + Math.sin(t * 0.6 + i * 1.4) * 0.008;
+      if (i === 0 && r.material && r.material.uniforms && r.material.uniforms.uOpacity) {
+        r.material.uniforms.uOpacity.value = 0.026 + Math.sin(t * 0.6) * 0.008;
       }
     }
 
@@ -7795,7 +7812,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.92',
+    version: '1.0.93',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
