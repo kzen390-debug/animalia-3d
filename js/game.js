@@ -2346,54 +2346,60 @@ function buildMeadowBackdrop(level) {
   syncBackdropMood();
 }
 
-function getSurfaceMaterial(kind, w = 2, h = 1) {
-  const repX = Math.max(1, Math.round(w / 2.2));
-  const repY = Math.max(1, Math.round(h / 1.8));
-  const cloneSet = (set) => {
-    const m = set.map.clone(), n = set.normalMap.clone(), r = set.roughnessMap.clone();
-    m.userData = { isClone: true }; n.userData = { isClone: true }; r.userData = { isClone: true };
-    m.repeat.set(repX, repY); n.repeat.set(repX, repY); r.repeat.set(repX, repY);
-    m.needsUpdate = n.needsUpdate = r.needsUpdate = true;
-    return { m, n, r };
-  };
+// v1.0.85: Geometry UV tiling helper — eliminates per-platform texture clones & PBR shader churn
+function scaleGeoUV(geo, repX, repY, offX = 0, offY = 0) {
+  const uv = geo.attributes && geo.attributes.uv;
+  if (!uv) return geo;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * repX + offX, uv.getY(i) * repY + offY);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function getSurfaceMaterial(kind) {
+  if (!getSurfaceMaterial._cache) getSurfaceMaterial._cache = {};
+  const key = (kind === 'crate') ? 'wood' : (kind || 'grass');
+  if (getSurfaceMaterial._cache[key]) return getSurfaceMaterial._cache[key];
   let mat;
-  switch (kind) {
+  switch (key) {
     case 'ice': {
-      const { m, n, r } = cloneSet(PROC_TEX.ice);
-      mat = new THREE.MeshStandardMaterial({ color: '#cfefff', map: m, normalMap: n, normalScale: new THREE.Vector2(0.8 * shaderState.noise, 0.8 * shaderState.noise), roughnessMap: r, roughness: 0.5, metalness: 0.18 });
-      mat.userData.baseNormal = 0.8;
-      return mat;
+      const s = PROC_TEX.ice;
+      mat = new THREE.MeshStandardMaterial({ color: '#cfefff', map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.8 * shaderState.noise, 0.8 * shaderState.noise), roughnessMap: s.roughnessMap, roughness: 0.5, metalness: 0.18 });
+      mat.userData = { shared: true, baseNormal: 0.8 };
+      break;
     }
     case 'spring':
       mat = new THREE.MeshStandardMaterial({ color: '#9333ea', normalMap: PROC_TEX.fur.normalMap, normalScale: new THREE.Vector2(0.45 * shaderState.noise, 0.45 * shaderState.noise), roughness: 0.34, metalness: 0.15 });
-      mat.userData.baseNormal = 0.45;
-      return mat;
+      mat.userData = { shared: true, baseNormal: 0.45 };
+      break;
     case 'chocolate': {
-      const { m, n, r } = cloneSet(PROC_TEX.chocolate);
-      mat = new THREE.MeshStandardMaterial({ color: '#945a38', map: m, normalMap: n, normalScale: new THREE.Vector2(0.9 * shaderState.noise, 0.9 * shaderState.noise), roughnessMap: r, roughness: 0.72, metalness: 0.08 });
-      mat.userData.baseNormal = 0.9;
-      return mat;
+      const s = PROC_TEX.chocolate;
+      mat = new THREE.MeshStandardMaterial({ color: '#945a38', map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.9 * shaderState.noise, 0.9 * shaderState.noise), roughnessMap: s.roughnessMap, roughness: 0.72, metalness: 0.08 });
+      mat.userData = { shared: true, baseNormal: 0.9 };
+      break;
     }
-    case 'wood':
-    case 'crate': {
-      const { m, n, r } = cloneSet(PROC_TEX.wood);
-      mat = new THREE.MeshStandardMaterial({ color: '#d4b38e', map: m, normalMap: n, normalScale: new THREE.Vector2(0.55 * shaderState.noise, 0.55 * shaderState.noise), roughnessMap: r, roughness: 0.84, metalness: 0.02 });
-      mat.userData.baseNormal = 0.55;
-      return mat;
+    case 'wood': {
+      const s = PROC_TEX.wood;
+      mat = new THREE.MeshStandardMaterial({ color: '#d4b38e', map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.55 * shaderState.noise, 0.55 * shaderState.noise), roughnessMap: s.roughnessMap, roughness: 0.84, metalness: 0.02 });
+      mat.userData = { shared: true, baseNormal: 0.55 };
+      break;
     }
     case 'wall': {
-      const { m, n, r } = cloneSet(PROC_TEX.wall);
-      mat = new THREE.MeshStandardMaterial({ color: '#bfb0a6', map: m, normalMap: n, normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise), roughnessMap: r, roughness: 0.94, metalness: 0.02 });
-      mat.userData.baseNormal = 0.75;
-      return mat;
+      const s = PROC_TEX.wall;
+      mat = new THREE.MeshStandardMaterial({ color: '#bfb0a6', map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise), roughnessMap: s.roughnessMap, roughness: 0.94, metalness: 0.02 });
+      mat.userData = { shared: true, baseNormal: 0.75 };
+      break;
     }
     default: {
-      const { m, n, r } = cloneSet(PROC_TEX.grass);
-      mat = new THREE.MeshStandardMaterial({ color: '#5be382', map: m, normalMap: n, normalScale: new THREE.Vector2(0.85 * shaderState.noise, 0.85 * shaderState.noise), roughnessMap: r, roughness: 0.92, metalness: 0.0 });
-      mat.userData.baseNormal = 0.85;
-      return mat;
+      const s = PROC_TEX.grass;
+      mat = new THREE.MeshStandardMaterial({ color: '#5be382', map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.85 * shaderState.noise, 0.85 * shaderState.noise), roughnessMap: s.roughnessMap, roughness: 0.92, metalness: 0.0 });
+      mat.userData = { shared: true, baseNormal: 0.85 };
+      break;
     }
   }
+  getSurfaceMaterial._cache[key] = mat;
+  return mat;
 }
 
 function createPlatformMesh(p, levelH) {
@@ -2413,39 +2419,33 @@ function createPlatformMesh(p, levelH) {
     // Larger organic texture scale + per-platform random UV offset so dirt never looks like a tiled pattern!
     const uvOffX = hash2(p.x, p.y, 13);
     const uvOffY = hash2(p.y, p.x, 17);
-    const dMap = PROC_TEX.dirt.map.clone(), dNorm = PROC_TEX.dirt.normalMap.clone(), dRough = PROC_TEX.dirt.roughnessMap.clone();
-    for (const t of [dMap, dNorm, dRough]) {
-      t.userData = { isClone: true };
-      t.repeat.set(Math.max(1, w / 4.8), Math.max(1, visualDirtH / 4.8));
-      t.offset.set(uvOffX, uvOffY);
-      t.needsUpdate = true;
+    // v1.0.85: Hoisted shared grass/dirt/overhang PBR materials (zero per-platform texture clones!)
+    if (!createPlatformMesh._grassShared) {
+      const dMat = new THREE.MeshStandardMaterial({
+        map: PROC_TEX.dirt.map, normalMap: PROC_TEX.dirt.normalMap,
+        normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise),
+        roughnessMap: PROC_TEX.dirt.roughnessMap, roughness: 0.95,
+        vertexColors: true
+      });
+      dMat.userData = { shared: true, baseNormal: 0.75 };
+      const tMat = new THREE.MeshStandardMaterial({
+        map: PROC_TEX.grass.map, normalMap: PROC_TEX.grass.normalMap,
+        normalScale: new THREE.Vector2(0.50 * shaderState.noise, 0.50 * shaderState.noise),
+        roughnessMap: PROC_TEX.grass.roughnessMap, roughness: 0.88
+      });
+      tMat.userData = { shared: true, baseNormal: 0.50 };
+      const oMat = new THREE.MeshStandardMaterial({
+        map: PROC_TEX.turfOverhang, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.86
+      });
+      oMat.userData = { shared: true };
+      createPlatformMesh._grassShared = { dirtMat: dMat, turfMat: tMat, overMat: oMat };
     }
-    const dirtMat = new THREE.MeshStandardMaterial({
-      map: dMap, normalMap: dNorm,
-      normalScale: new THREE.Vector2(0.75 * shaderState.noise, 0.75 * shaderState.noise),
-      roughnessMap: dRough, roughness: 0.95,
-      vertexColors: true
-    });
-    dirtMat.userData.baseNormal = 0.75;
-
-    const gMap = PROC_TEX.grass.map.clone(), gNorm = PROC_TEX.grass.normalMap.clone(), gRough = PROC_TEX.grass.roughnessMap.clone();
-    for (const t of [gMap, gNorm, gRough]) {
-      t.userData = { isClone: true };
-      t.repeat.set(Math.max(1, w / 3.8), 1.2);
-      t.offset.set(uvOffX, uvOffY);
-      t.needsUpdate = true;
-    }
-    const turfMat = new THREE.MeshStandardMaterial({
-      map: gMap, normalMap: gNorm,
-      normalScale: new THREE.Vector2(0.50 * shaderState.noise, 0.50 * shaderState.noise),
-      roughnessMap: gRough, roughness: 0.88
-    });
-    turfMat.userData.baseNormal = 0.50;
+    const { dirtMat, turfMat, overMat } = createPlatformMesh._grassShared;
 
     // Subdivided earthen bank with world-space organic vertex colors (breaks up tiling & adds natural subsoil depth!)
     const segX = Math.max(2, Math.min(20, Math.round(w / 1.5)));
     const segY = isDeepGround ? 10 : Math.max(2, Math.min(6, Math.round(visualDirtH / 1.2)));
-    const dirtGeo = new THREE.BoxGeometry(w, visualDirtH, depth, segX, segY, 1);
+    const dirtGeo = scaleGeoUV(new THREE.BoxGeometry(w, visualDirtH, depth, segX, segY, 1), Math.max(1, w / 4.8), Math.max(1, visualDirtH / 4.8), uvOffX, uvOffY);
     const dPos = dirtGeo.attributes.position;
     const dCols = new Float32Array(dPos.count * 3);
     const worldCenterX = toWX(p.x + p.w / 2);
@@ -2496,25 +2496,20 @@ function createPlatformMesh(p, levelH) {
     const dirt = new THREE.Mesh(dirtGeo, dirtMat);
     dirt.position.y = -turfH * 0.5 - extraDeep * 0.5;
     dirt.receiveShadow = true;
-    const turf = new THREE.Mesh(new THREE.BoxGeometry(w + 0.10, turfH, depth + 0.12), turfMat);
+    const turfGeo = scaleGeoUV(new THREE.BoxGeometry(w + 0.10, turfH, depth + 0.12), Math.max(1, w / 3.8), 1.2, uvOffX, uvOffY);
+    const turf = new THREE.Mesh(turfGeo, turfMat);
     turf.position.y = h * 0.5 - turfH * 0.5;
     turf.receiveShadow = true;
     turf.castShadow = true;
 
-    // Organic alpha-cutout hanging mossy turf fringe draping over the soil bank (replaces artificial box/pipe edge!)
-    const overTex = PROC_TEX.turfOverhang.clone();
-    overTex.userData = { isClone: true };
-    overTex.repeat.set(Math.max(1, Math.round(w / 1.8)), 1);
-    overTex.needsUpdate = true;
-    const overMat = new THREE.MeshStandardMaterial({
-      map: overTex, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.86
-    });
+    // Organic alpha-cutout hanging mossy turf fringe draping over the soil bank (shared overMat + UV tiling!)
     const fringeH = Math.min(0.52, dirtH * 0.42 + 0.22);
-    const frontFringe = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.10, fringeH), overMat);
+    const frontFringeGeo = scaleGeoUV(new THREE.PlaneGeometry(w + 0.10, fringeH), Math.max(1, Math.round(w / 1.8)), 1);
+    const frontFringe = new THREE.Mesh(frontFringeGeo, overMat);
     frontFringe.position.set(0, h * 0.5 - turfH - fringeH * 0.42, (depth + 0.12) * 0.5 + 0.015);
     frontFringe.receiveShadow = true;
     // Side cliff-lip turf overhangs (left & right) so grass naturally drapes over the rocky cliff edges
-    const sideFringeGeo = new THREE.PlaneGeometry(depth + 0.12, fringeH * 1.15);
+    const sideFringeGeo = scaleGeoUV(new THREE.PlaneGeometry(depth + 0.12, fringeH * 1.15), Math.max(1, Math.round(depth / 1.8)), 1);
     const leftFringe = new THREE.Mesh(sideFringeGeo, overMat);
     leftFringe.rotation.y = -Math.PI / 2;
     leftFringe.position.set(-(w + 0.10) * 0.5 - 0.012, h * 0.5 - turfH - fringeH * 0.45, 0);
@@ -2731,7 +2726,7 @@ function createPlatformMesh(p, levelH) {
 
     const segX = Math.max(2, Math.min(16, Math.round(w / 1.4)));
     const segY = isDeepGround ? 9 : Math.max(2, Math.min(6, Math.round(visualH / 1.2)));
-    const bodyGeo = new THREE.BoxGeometry(w, visualH, depth, segX, segY, 1);
+    const bodyGeo = scaleGeoUV(new THREE.BoxGeometry(w, visualH, depth, segX, segY, 1), Math.max(1, Math.round(w / 2.2)), Math.max(1, Math.round(visualH / 1.8)));
     const bPos = bodyGeo.attributes.position;
     const worldCenterX = toWX(p.x + p.w / 2);
 
@@ -7624,7 +7619,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.84',
+    version: '1.0.85',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
