@@ -4280,6 +4280,21 @@ function stepPhysics(dt, time) {
       triggerHaptic(16);
       spawnBurst(toWX(player.x), toWY(player.y - handOffset, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
       SFX.jump();
+    } else if (keys.down && !player.vineGrabLock) {
+      // v1.0.83: Down-Release drop from vine for controlled downward landings
+      const tangVx = Math.cos(player.vineAngle) * player.vineVel * L;
+      const tangVy = -Math.sin(player.vineAngle) * player.vineVel * L;
+      player.vx = Math.max(-520, Math.min(520, tangVx * 0.85));
+      player.vy = Math.max(40, Math.min(340, tangVy));
+      v.angVel = player.vineVel * 0.72;
+      player.onVine = null;
+      player.vineGrabLock = false;
+      player.vineLaunchTimer = 0.25;
+      player.vineGraceTimer = 0.42;
+      player.jumpCutAllowed = false;
+      triggerSquash(0.94, -0.6);
+      triggerHaptic(10);
+      spawnBurst(toWX(player.x), toWY(player.y - handOffset, activeLevel.height), 0x86efac, 6, 2.0, { grav: 2.2, scale0: 0.65, scaleEnd: 0.05, life: 0.32 });
     }
     return;
   } else if (dynamicObjects.vineAnchor) {
@@ -4539,18 +4554,33 @@ function stepPhysics(dt, time) {
       const overlapR = (p.x + p.w) - (player.x - bodyHalfW);
       if (overlapL > 0 && overlapR > 0) {
         const relVx = player.vx - ((p.dx || 0) / dt);
-        if (relVx > 0 || (relVx === 0 && overlapL <= overlapR)) {
+        const hitRightWall = (relVx > 0 || (relVx === 0 && overlapL <= overlapR));
+        const hitWallSign = hitRightWall ? 1 : -1;
+        if (hitRightWall) {
           player.x = p.x - bodyHalfW;
           if (player.vx > 0) player.vx = 0;
-          player.wallDir = 1;
-          player.wallCoyoteTimer = 0.115;
-          player.wallCoyoteDir = 1;
         } else {
           player.x = p.x + p.w + bodyHalfW;
           if (player.vx < 0) player.vx = 0;
-          player.wallDir = -1;
-          player.wallCoyoteTimer = 0.115;
-          player.wallCoyoteDir = -1;
+        }
+        player.wallDir = hitWallSign;
+        player.wallCoyoteTimer = 0.115;
+        player.wallCoyoteDir = hitWallSign;
+        // v1.0.83: Roll-Dash wall-bonk cancels spin cleanly with tactile recoil instead of wall-pinning
+        if (player.rolling > 0 && Math.sign(player.rollDir || hitWallSign) === hitWallSign) {
+          player.rolling = 0;
+          player.rollAngle = 0;
+          player.prevRollAngle = 0;
+          player.vx = -hitWallSign * 115;
+          if (!player.grounded) player.vy = Math.min(player.vy, -135);
+          triggerSquash(0.84, -1.5);
+          addCamShake(0.08);
+          triggerHaptic(14);
+          spawnBurst(
+            toWX(player.x + hitWallSign * bodyHalfW),
+            toWY(player.y - player.h * 0.45, activeLevel.height),
+            0xe7d8c0, 6, 2.2, { grav: 3.6, scale0: 0.62, scaleEnd: 0.05, life: 0.30 }
+          );
         }
       } else if (!player.grounded) {
         if (keys.right && Math.abs((player.x + bodyHalfW) - p.x) <= 1.5) {
@@ -4682,14 +4712,29 @@ function stepPhysics(dt, time) {
     player.jumpCutAllowed = false;
   } else if (bestCeiling) {
     const p = bestCeiling;
-    // v34: Upward ceiling corner-nudge (14px outer edge forgiveness preserves jump flow around overhangs)
+    // v34 + v1.0.83: Upward ceiling corner-nudge with neighbor-wall clearance guard
     const leftOverlap = (player.x + bodyHalfW) - p.x;
     const rightOverlap = (p.x + p.w) - (player.x - bodyHalfW);
     const cornerSnap = 14;
+    let nudgeX = null;
     if (leftOverlap > 0 && leftOverlap <= cornerSnap && player.vx <= 60) {
-      player.x = Math.max(bodyHalfW + 4, p.x - bodyHalfW - 1);
+      nudgeX = Math.max(bodyHalfW + 4, p.x - bodyHalfW - 1);
     } else if (rightOverlap > 0 && rightOverlap <= cornerSnap && player.vx >= -60) {
-      player.x = Math.min(activeLevel.width - bodyHalfW - 4, p.x + p.w + bodyHalfW + 1);
+      nudgeX = Math.min(activeLevel.width - bodyHalfW - 4, p.x + p.w + bodyHalfW + 1);
+    }
+    let nudgeClear = nudgeX !== null;
+    if (nudgeClear) {
+      for (let ni = 0; ni < allPlatforms.length; ni++) {
+        const np = allPlatforms[ni];
+        if (np === p || np.collapsed) continue;
+        if (nudgeX + bodyHalfW > np.x && nudgeX - bodyHalfW < np.x + np.w && player.y > np.y + 4 && player.y - player.h < np.y + np.h - 4) {
+          nudgeClear = false;
+          break;
+        }
+      }
+    }
+    if (nudgeClear) {
+      player.x = nudgeX;
     } else {
       player.y = p.y + p.h + player.h;
       player.vy = 0;
@@ -5330,7 +5375,9 @@ function stepPhysics(dt, time) {
 function executeJumpImpulse() {
   const heroSpec = getActiveHeroSpec();
   const jumpMul = (heroSpec.jumpMul || 1) * (getShopPerks().jumpMul || 1);
+  let wasRollJump = false;
   if (player.rolling > 0) {
+    wasRollJump = true;
     player.vx = Math.sign(player.vx || player.facing) * Math.min(420, Math.abs(player.vx) * PHYS.rollJumpCarry);
     player.rolling = 0;
     player.rollAngle = 0;
@@ -5350,7 +5397,11 @@ function executeJumpImpulse() {
   triggerSquash(1.24, 1.8);
   player.earLagVel += 3.2;
   SFX.jump();
-  triggerHaptic(12);
+  triggerHaptic(wasRollJump ? 16 : 12);
+  if (wasRollJump) {
+    player.exciteTimer = Math.max(player.exciteTimer || 0, 0.45);
+    spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.08, 0x38bdf8, 8, 2.8, { additive: true, grav: 2.2, scale0: 0.85, scaleEnd: 0.05, life: 0.38 });
+  }
   spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height), 0xfef3c7, 6, 2.2, { grav: 4.5, scale0: 0.78, scaleEnd: 0.06, life: 0.36 });
 }
 
@@ -7539,7 +7590,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.82',
+    version: '1.0.83',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
