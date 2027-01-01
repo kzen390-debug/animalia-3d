@@ -4402,8 +4402,16 @@ function stepPhysics(dt, time) {
     ? PHYS.wallSlideGrav
     : (falling ? PHYS.fallGrav : PHYS.riseGrav);
   if (nearApex && player.wallDir === 0) grav *= PHYS.apexGravMul;
-  if (keys.down && !player.grounded && !player.onVine && player.wallDir === 0 && player.vy > -40) {
+  const isFastFalling = Boolean(keys.down && !player.grounded && !player.onVine && player.wallDir === 0 && player.vy > -40);
+  if (isFastFalling) {
     grav *= 1.38;
+    if (player.vy > 120) {
+      player.squashY += (1.12 - player.squashY) * Math.min(1, dt * 12);
+      player.squashXZ += (0.92 - player.squashXZ) * Math.min(1, dt * 12);
+      if (Math.random() < dt * 14) {
+        spawnBurst(toWX(player.x + (Math.random() - 0.5) * 20), toWY(player.y - player.h * 0.5, activeLevel.height), 0xe0f2fe, 1, 1.1, { additive: true, grav: -1.8, scale0: 0.42, scaleEnd: 0.04, life: 0.22 });
+      }
+    }
   }
   player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
   // v54: Hold-longer-to-jump-higher continuous boost + live Jump Power Bar tracking
@@ -4593,24 +4601,27 @@ function stepPhysics(dt, time) {
 
   if (bestSpringPad) {
     const p = bestSpringPad.p;
+    // v1.0.79: Hold Jump or buffer Jump on trampoline contact for a +16% Super Bounce
+    const superBounce = Boolean(keys.up || player.jumpBufferTimer > 0);
     player.y = bestSpringPad.padTopY;
-    player.vy = -790 * jumpMul;
+    player.vy = (superBounce ? -915 : -790) * jumpMul;
     player.grounded = false;
     player.onPlatform = null;
     player.coyoteTimer = 0;
+    player.jumpBufferTimer = 0;
     player.jumpCutAllowed = false;
     player.onSurface = 'spring';
     if (!player.touchedSurfaces.has('spring')) {
       player.touchedSurfaces.add('spring');
       questDirty = true;
     }
-    triggerSquash(1.30, 2.2);
-    addCamShake(0.20);
+    triggerSquash(superBounce ? 1.38 : 1.30, superBounce ? 2.6 : 2.2);
+    addCamShake(superBounce ? 0.25 : 0.20);
     SFX.bouncePunch();
     const wx = toWX(player.x), wy = toWY(player.y, activeLevel.height);
-    spawnBurst(wx, wy + 0.08, 0xc084fc, 8, 2.8, { additive: true, ring: true, grav: 0.4, scale0: 0.9, scaleEnd: 1.85, life: 0.34 });
-    spawnBurst(wx, wy + 0.14, 0xf5d0fe, 8, 3.6, { additive: true, grav: 4.5, scale0: 0.8, scaleEnd: 0.05, life: 0.42 });
-    spawnPopup(wx, wy + 1.0, 'BOUNCE', 'spring');
+    spawnBurst(wx, wy + 0.08, superBounce ? 0xfde047 : 0xc084fc, superBounce ? 10 : 8, 2.8, { additive: true, ring: true, grav: 0.4, scale0: 0.9, scaleEnd: superBounce ? 2.15 : 1.85, life: 0.36 });
+    spawnBurst(wx, wy + 0.14, 0xf5d0fe, superBounce ? 10 : 8, 3.6, { additive: true, grav: 4.5, scale0: 0.8, scaleEnd: 0.05, life: 0.42 });
+    spawnPopup(wx, wy + 1.0, superBounce ? 'SUPER BOUNCE!' : 'BOUNCE', 'spring');
     player.exciteTimer = 0.65;
     triggerHaptic(22);
     for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
@@ -4675,7 +4686,7 @@ function stepPhysics(dt, time) {
   if (player.jumpBufferTimer > 0 && (player.grounded || player.coyoteTimer > 0)) {
     player.jumpBufferTimer = 0;
     executeJumpImpulse();
-  } else if (player.jumpBufferTimer > 0 && player.wallDir !== 0 && !player.onVine) {
+  } else if (player.jumpBufferTimer > 0 && (player.wallDir !== 0 || player.wallCoyoteTimer > 0) && !player.onVine) {
     player.jumpBufferTimer = 0;
     performJump();
   }
@@ -4724,6 +4735,12 @@ function stepPhysics(dt, time) {
     player.vineGraceTimer = 0.32;
     player.vineLaunchTimer = 0;
     player.jumpBufferTimer = 0;
+    player.coyoteTimer = 0;
+    player.wallCoyoteTimer = 0;
+    player.wallCoyoteDir = 0;
+    player.jumpHoldTime = 0;
+    player.jumpMeterVal = 0;
+    player.boostTrailTimer = 0;
     player.camAnchorY = player.y;
     player.squashY = 0.78;
     player.squashXZ = 1.24;
@@ -7471,7 +7488,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.78',
+    version: '1.0.79',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
