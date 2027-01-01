@@ -4876,13 +4876,15 @@ function stepPhysics(dt, time) {
       // v70: Rival Booster-Gate cooldown, wind-jet burst VFX & chain-dash rollCd reset
       if (rv.boostCd <= 0) {
         for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
-          const br = dynamicObjects.boostRings[bi].data;
+          const bo = dynamicObjects.boostRings[bi];
+          const br = bo.data;
           if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 38) {
             rv.vx = br.vx * 0.94;
             rv.vy = br.vy * 0.94;
             rv.grounded = false;
             rv.boostCd = 0.42;
             rv.rollCd = 0;
+            bo.pop = 1.0;
             spawnBurst(toWX(br.x), toWY(br.y, activeLevel.height), 0x38bdf8, 7, 2.8, { additive: true, grav: 1.2, scale0: 0.72, scaleEnd: 0.05, life: 0.34 });
             break;
           }
@@ -6730,15 +6732,28 @@ function animate(now) {
           : (rv.rolling > 0 ? 0.92 : (rv.grounded ? (1 + Math.sin(rv.runPhase * 2) * 0.04) : (rv.vy < 0 ? 1.13 : 0.91)));
         rv.model.scale.set(0.94 / Math.sqrt(stretch), 0.94 * stretch, 0.94 / Math.sqrt(stretch));
       }
-      // Drive Rival's 15-joint skeleton (legs, arms, ears, tail, head, crimson racing ribbons!)
+      // v72: Full 15-joint Rival articulation (head/spine lean, victory cheer, boost ribbon flutter)
       const rj = rv.joints;
       if (rj) {
-        const stride = rvCountdownCrouch ? 0 : (rv.grounded ? Math.sin(rv.runPhase) * 0.72 * spdNorm : 0.45);
-        if (rj.hipL) rj.hipL.rotation.x = rvCountdownCrouch ? -0.42 : stride;
-        if (rj.hipR) rj.hipR.rotation.x = rvCountdownCrouch ? 0.28 : -stride;
+        const rvCelebrate = Boolean(rv.finished);
+        const stride = (rvCountdownCrouch || rvCelebrate) ? 0 : (rv.grounded ? Math.sin(rv.runPhase) * 0.72 * spdNorm : 0.45);
+        if (rj.spine) {
+          rj.spine.rotation.x = rvCountdownCrouch ? 0.22 : (rvCelebrate ? Math.sin(t * 7.5) * 0.06 : spdNorm * 0.16);
+        }
+        if (rj.head) {
+          rj.head.rotation.x = rvCountdownCrouch ? -0.18 : (rvCelebrate ? -0.12 + Math.sin(t * 9.0) * 0.10 : (rv.grounded ? -spdNorm * 0.08 : Math.max(-0.22, Math.min(0.18, rv.vy * 0.00035))));
+        }
+        if (rj.hipL) rj.hipL.rotation.x = rvCountdownCrouch ? -0.42 : (rvCelebrate ? Math.sin(t * 8.0) * 0.16 : stride);
+        if (rj.hipR) rj.hipR.rotation.x = rvCountdownCrouch ? 0.28 : (rvCelebrate ? -Math.sin(t * 8.0) * 0.16 : -stride);
         if (rj.kneeL) rj.kneeL.rotation.x = rvCountdownCrouch ? 0.52 : Math.max(0, -stride * 0.85);
         if (rj.kneeR) rj.kneeR.rotation.x = rvCountdownCrouch ? 0.45 : Math.max(0, stride * 0.85);
-        if (rv.hasAcorn) {
+        if (rvCelebrate) {
+          const cheer = Math.sin(t * 10.0) * 0.28;
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = -2.45 + cheer; rj.shoulderL.rotation.z = 0.28; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = -2.45 - cheer; rj.shoulderR.rotation.z = -0.28; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -0.32;
+          if (rj.elbowR) rj.elbowR.rotation.x = -0.32;
+        } else if (rv.hasAcorn) {
           if (rj.shoulderL) { rj.shoulderL.rotation.x = -1.04; rj.shoulderL.rotation.z = -0.32; }
           if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.04; rj.shoulderR.rotation.z = 0.32; }
           if (rj.elbowL) rj.elbowL.rotation.x = -1.12;
@@ -6749,17 +6764,36 @@ function animate(now) {
           if (rj.elbowL) rj.elbowL.rotation.x = -0.35 - Math.abs(stride) * 0.35;
           if (rj.elbowR) rj.elbowR.rotation.x = -0.35 - Math.abs(stride) * 0.35;
         }
-        const earBounce = rvCountdownCrouch ? -0.26 : (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005)));
+        const earBounce = rvCountdownCrouch ? -0.26 : (rvCelebrate ? Math.abs(Math.sin(t * 9.0)) * 0.18 : (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005))));
         if (rj.earL) rj.earL.rotation.x = -0.10 + earBounce;
         if (rj.earR) rj.earR.rotation.x = -0.10 + (rvCountdownCrouch ? earBounce : -earBounce * 0.8);
-        if (rj.tail) rj.tail.rotation.y = Math.sin(t * (4.5 + spdNorm * 6)) * 0.32;
-        if (rj.rivalRibbonL) rj.rivalRibbonL.rotation.x = -0.15 - spdNorm * 0.55 + Math.sin(t * 14) * 0.18;
-        if (rj.rivalRibbonR) rj.rivalRibbonR.rotation.x = -0.15 - spdNorm * 0.55 + Math.cos(t * 14 + 0.8) * 0.18;
+        if (rj.tail) rj.tail.rotation.y = Math.sin(t * (4.5 + (rvCelebrate ? 6.5 : spdNorm * 6))) * (rvCelebrate ? 0.45 : 0.32);
+        const rvTurbo = (rv.boostCd > 0 || rv.rolling > 0) ? 1.0 : 0.0;
+        const rvRibBase = -0.15 - spdNorm * 0.55 - rvTurbo * 0.38;
+        const rvRibFreq = 14 + rvTurbo * 10;
+        const rvRibAmp = 0.18 + rvTurbo * 0.09;
+        if (rj.rivalRibbonL) rj.rivalRibbonL.rotation.x = rvRibBase + Math.sin(t * rvRibFreq) * rvRibAmp;
+        if (rj.rivalRibbonR) rj.rivalRibbonR.rotation.x = rvRibBase + Math.cos(t * rvRibFreq + 0.8) * rvRibAmp;
       }
+      // v72: Ground-projected rival contact shadow (never floats in midair over jumps or pits)
       if (rv.shadowMesh) {
-        rv.shadowMesh.position.set(toWX(rv.x), toWY(rv.y, activeLevel.height) + 0.026, -0.42);
-        const sScale = rv.grounded ? 1.0 : 0.72;
-        rv.shadowMesh.scale.set(sScale, sScale, 1);
+        let shadowFloorY = null;
+        for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+          const p = cachedPlatforms[pi];
+          if (p.collapsed) continue;
+          if (rv.x >= p.x - 10 && rv.x <= p.x + p.w + 10 && p.y >= rv.y - 6) {
+            if (shadowFloorY === null || p.y < shadowFloorY) shadowFloorY = p.y;
+          }
+        }
+        if (shadowFloorY !== null) {
+          const hGap = Math.max(0, shadowFloorY - rv.y);
+          const sScale = Math.max(0.32, 1.0 - hGap / 260);
+          rv.shadowMesh.visible = true;
+          rv.shadowMesh.position.set(toWX(rv.x), toWY(shadowFloorY, activeLevel.height) + 0.026, -0.42);
+          rv.shadowMesh.scale.set(sScale, sScale, 1);
+        } else {
+          rv.shadowMesh.visible = false;
+        }
       }
       if (rv.marker) {
         rv.marker.rotation.y = t * 3.0;
@@ -6787,12 +6821,13 @@ function animate(now) {
         const sc = 1.0 + Math.sin(bo.pop * Math.PI) * 0.32;
         bo.mesh.position.set(bo.wx, hoverY, 0);
         bo.mesh.scale.setScalar(sc);
-        if (bo.innerMesh) bo.innerMesh.rotation.x = t * 2.2 + bo.phase;
+        if (bo.innerMesh) bo.innerMesh.rotation.x = t * (2.2 + bo.pop * 5.0) + bo.phase;
         if (bo.chevrons) {
+          const chevRate = 1.8 + bo.pop * 1.8;
           for (let ci = 0; ci < bo.chevrons.length; ci++) {
-            const p = ((t * 1.8 + bo.phase + ci * 0.5) % 1.0);
+            const p = ((t * chevRate + bo.phase + ci * 0.5) % 1.0);
             bo.chevrons[ci].position.x = -0.34 + p * 0.72;
-            const cSc = 0.65 + Math.sin(p * Math.PI) * 0.45;
+            const cSc = (0.65 + Math.sin(p * Math.PI) * 0.45) * (1.0 + bo.pop * 0.25);
             bo.chevrons[ci].scale.setScalar(cSc);
           }
         }
@@ -7293,7 +7328,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.71',
+    version: '1.0.72',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
