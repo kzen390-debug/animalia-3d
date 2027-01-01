@@ -1147,6 +1147,33 @@ sharedGrassCardMat.onBeforeCompile = function (shader) {
 };
 const sharedBeamMat = new THREE.MeshStandardMaterial({ color: 0x6d4728, roughness: 0.88 });
 sharedBeamMat.userData.shared = true;
+// v73: Shared crumble-seam, moving-ferry beacon, and cached platform-cap materials (zero per-platform shader churn)
+const sharedCrumbleCrackMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.96 });
+sharedCrumbleCrackMat.userData.shared = true;
+const sharedMoveBeaconMat = new THREE.MeshStandardMaterial({
+  color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.78, roughness: 0.25
+});
+sharedMoveBeaconMat.userData.shared = true;
+const _sharedCapMatCache = {};
+function getSharedPlatformCapMat(kind) {
+  const key = kind || 'default';
+  if (_sharedCapMatCache[key]) return _sharedCapMatCache[key];
+  const capColorMap = {
+    ice: 0xe6f7ff,
+    chocolate: 0x4b2615,
+    wood: 0xc59a6a,
+    spring: 0x6b21a8,
+    wall: 0x9c8f86
+  };
+  const m = new THREE.MeshStandardMaterial({
+    color: capColorMap[kind] || 0xd6c7b2,
+    roughness: kind === 'ice' ? 0.22 : (kind === 'chocolate' ? 0.35 : 0.78),
+    metalness: kind === 'ice' ? 0.28 : (kind === 'spring' ? 0.22 : 0.04)
+  });
+  m.userData.shared = true;
+  _sharedCapMatCache[key] = m;
+  return m;
+}
 const sharedBoltGeo = new THREE.SphereGeometry(0.065, 6, 5);
 const sharedBoltMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.65, roughness: 0.35 });
 sharedBoltMat.userData.shared = true;
@@ -2711,18 +2738,7 @@ function createPlatformMesh(p, levelH) {
     group.add(bodyMesh);
 
     // Surface-specific overhanging beveled top cap & craft trim
-    const capColorMap = {
-      ice: 0xe6f7ff,
-      chocolate: 0x4b2615,
-      wood: 0xc59a6a,
-      spring: 0x6b21a8,
-      wall: 0x9c8f86
-    };
-    const capMat = new THREE.MeshStandardMaterial({
-      color: capColorMap[p.kind] || 0xd6c7b2,
-      roughness: p.kind === 'ice' ? 0.22 : (p.kind === 'chocolate' ? 0.35 : 0.78),
-      metalness: p.kind === 'ice' ? 0.28 : (p.kind === 'spring' ? 0.22 : 0.04)
-    });
+    const capMat = getSharedPlatformCapMat(p.kind);
     const capMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, capH, depth + 0.16), capMat);
     capMesh.position.y = h * 0.5 - capH * 0.46;
     capMesh.receiveShadow = true;
@@ -2747,23 +2763,19 @@ function createPlatformMesh(p, levelH) {
       boltIM.instanceMatrix.needsUpdate = true;
       group.add(boltIM);
       if (p.crumble) {
-        const crackMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.96 });
         for (let ci = -1; ci <= 1; ci += 2) {
-          const seam = new THREE.Mesh(new THREE.BoxGeometry(0.11, capH + 0.04, depth + 0.19), crackMat);
+          const seam = new THREE.Mesh(new THREE.BoxGeometry(0.11, capH + 0.04, depth + 0.19), sharedCrumbleCrackMat);
           seam.position.set(ci * w * 0.22, h * 0.5 - capH * 0.46, 0);
           group.add(seam);
         }
       }
       if (p.move) {
-        // v37: Underside brass carriage bracket + warm amber guide beacon for moving ferries/lifts
+        // v37/v73: Underside brass carriage bracket + shared amber guide beacon (reuses sharedStarGeo in SHARED_GEOS)
         const railMat = sharedRailMat;
         const carriage = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.12, depth * 0.42), railMat);
         carriage.position.set(0, -h * 0.5 - 0.06, 0);
         group.add(carriage);
-        const beaconMat = new THREE.MeshStandardMaterial({
-          color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.78, roughness: 0.25
-        });
-        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), beaconMat);
+        const beacon = new THREE.Mesh(sharedStarGeo, sharedMoveBeaconMat);
         beacon.position.set(0, h * 0.5 - capH - 0.04, depth * 0.5 + 0.16);
         group.add(beacon);
       }
@@ -6908,7 +6920,7 @@ function animate(now) {
       const tStr = formatTime(levelTime);
       if (tStr !== lastTimerStr) {
         lastTimerStr = tStr;
-        const tEl = document.getElementById('timer-num');
+        const tEl = HUD_DOM.get('timer-num');
         if (tEl) tEl.textContent = tStr;
       }
       if (questDirty || player.walkLeftSec > 0 || player.walkRightSec > 0) {
@@ -7328,7 +7340,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.72',
+    version: '1.0.73',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
