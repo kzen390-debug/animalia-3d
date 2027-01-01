@@ -5122,7 +5122,20 @@ function stepPhysics(dt, time) {
       // v1.0.90: Preserve diagonal wall-kick separation arc (wallKickCd > 0.14) alongside booster/roll-jump aero glide
       const steerRate = rv.boostCd > 0.12 ? 1.4 : (rv.wallKickCd > 0.14 ? 1.8 : (rv.rolling > 0 ? 12 : (surfKind === 'ice' ? 3.8 : (surfKind === 'chocolate' ? 11.0 : 8.5))));
       rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * steerRate);
-      rv.vy = Math.min(780, rv.vy + 1520 * dt);
+      // v1.0.94: Safe tactical fast-fall dive on downhill legs when solid ground lies beneath
+      let rvFastFall = false;
+      if (!rv.grounded && rv.vy > 110 && rv.boostCd <= 0 && goalTarget.y > rv.y + 72) {
+        for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+          const p = cachedPlatforms[pi];
+          if (p.collapsed) continue;
+          if (rv.x >= p.x + 8 && rv.x <= p.x + p.w - 8 && p.y > rv.y && p.y <= rv.y + 420) {
+            rvFastFall = true;
+            break;
+          }
+        }
+      }
+      rv.fastFalling = rvFastFall;
+      rv.vy = rvFastFall ? Math.min(920, rv.vy + 2060 * dt) : Math.min(780, rv.vy + 1520 * dt);
 
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
         const ud = dynamicObjects.updrafts[ui].data;
@@ -5139,12 +5152,21 @@ function stepPhysics(dt, time) {
           }
         }
       }
-      // v70: Rival Booster-Gate cooldown, wind-jet burst VFX & chain-dash rollCd reset
+      // v70 + v1.0.94: Swept segment-to-circle Rival Booster-Gate collision (prevents high-speed tunneling)
       if (rv.boostCd <= 0) {
+        const rvSegDx = rv.vx * dt;
+        const rvSegDy = rv.vy * dt;
+        const rvSegLen2 = rvSegDx * rvSegDx + rvSegDy * rvSegDy;
+        const rvStartY = rv.y - 24;
         for (let bi = 0; bi < dynamicObjects.boostRings.length; bi++) {
           const bo = dynamicObjects.boostRings[bi];
           const br = bo.data;
-          if (Math.hypot(rv.x - br.x, (rv.y - 24) - br.y) < 38) {
+          const rvTProj = rvSegLen2 > 1e-4
+            ? Math.max(0, Math.min(1, ((br.x - rv.x) * rvSegDx + (br.y - rvStartY) * rvSegDy) / rvSegLen2))
+            : 0;
+          const rvClX = rv.x + rvSegDx * rvTProj;
+          const rvClY = rvStartY + rvSegDy * rvTProj;
+          if (Math.hypot(rvClX - br.x, rvClY - br.y) < 38) {
             rv.vx = br.vx * 0.94;
             rv.vy = br.vy * 0.94;
             rv.grounded = false;
@@ -5373,8 +5395,10 @@ function stepPhysics(dt, time) {
         rv.y = bestFloor.y;
         if (bestFloor.kind === 'spring' && Math.abs(rv.x - (bestFloor.x + bestFloor.w * 0.5)) <= 26) {
           rv.vy = -760;
+          // v1.0.94: Full roll-dash refresh & goal-directed horizontal vault kick on trampoline pads
+          if (dir !== 0) rv.vx = dir * Math.max(Math.abs(rv.vx), 275 * (rv.speedMul || 1));
           rv.grounded = false;
-          rv.rollCd = Math.min(rv.rollCd || 0, 0.35);
+          rv.rollCd = 0;
           for (let ti = 0; ti < dynamicObjects.trampolines.length; ti++) {
             const tr = dynamicObjects.trampolines[ti];
             if (tr.platform === bestFloor) { tr.comp = 0.36; tr.vel = -2.0; break; }
@@ -7812,7 +7836,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.93',
+    version: '1.0.94',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,

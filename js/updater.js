@@ -1,7 +1,7 @@
 // Animalia 3D — Cloudflare Workers Native In-App Updater (Android + Web)
 (function initAnimaliaUpdater() {
-  const APP_VERSION = '1.0.93';
-  const APP_VERSION_CODE = 93;
+  const APP_VERSION = '1.0.94';
+  const APP_VERSION_CODE = 94;
   const UPDATER_URL = 'https://animalia-3d-updater.kaelbuilds-apps.workers.dev/version';
 
   let latestManifest = null;
