@@ -3671,9 +3671,14 @@ function loadLevel(levelId) {
     rShad.position.set(toWX(startX), toWY(startY, activeLevel.height) + 0.026, -0.42);
     worldGroup.add(rShad);
 
+    const _rvSpec = MODEL_CATALOG.find(m => m.id === rivalHeroId) || {};
+    const _rvSpdMul = Math.max(0.96, Math.min(1.05, 1.0 + ((_rvSpec.speedMul || 1.0) - 1.0) * 0.45));
+    const _rvJmpMul = Math.max(0.96, Math.min(1.06, 1.0 + ((_rvSpec.jumpMul || 1.0) - 1.0) * 0.45));
     dynamicObjects.rival = {
       id: rivalHeroId,
       label: rivalLabel,
+      speedMul: _rvSpdMul,
+      jumpMul: _rvJmpMul,
       mesh: rivalGroup,
       rollPivot: rivalRollPivot,
       model: rivalModel,
@@ -3751,7 +3756,8 @@ function tryRocketStartBoost() {
   if (raceCountdown.goWindow > 0 || (raceCountdown.active && raceCountdown.timer <= 0.14)) {
     raceCountdown.rocketUsed = true;
     raceCountdown.goWindow = 0;
-    const dir = (keys.left && !keys.right) ? -1 : 1;
+    const defaultDir = (activeLevel && activeLevel.acorn && activeLevel.acorn.x < player.x) ? -1 : 1;
+    const dir = keys.left && !keys.right ? -1 : (keys.right && !keys.left ? 1 : defaultDir);
     player.vx = dir * 485;
     player.facing = dir;
     player.boostTrailTimer = 0.72;
@@ -4873,7 +4879,8 @@ function stepPhysics(dt, time) {
       }
 
       const rubber = Math.max(0.78, Math.min(1.22, 0.92 + (pProg - rProg) * 0.46));
-      const baseSpd = rv.rolling > 0 ? 375 : (252 * rubber);
+      const finalSprint = (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 340 && Math.abs(pProg - rProg) < 0.28) ? 1.09 : 1.0;
+      const baseSpd = rv.rolling > 0 ? (375 * (rv.speedMul || 1)) : (252 * rubber * (rv.speedMul || 1) * finalSprint);
       const targetSpd = dir * baseSpd;
       rv.vx += (targetSpd - rv.vx) * Math.min(1, dt * (rv.rolling > 0 ? 12 : 8.5));
       rv.vy = Math.min(780, rv.vy + 1520 * dt);
@@ -4933,6 +4940,19 @@ function stepPhysics(dt, time) {
         }
       }
       if ((player._draftPopupCd || 0) > 0) player._draftPopupCd = Math.max(0, player._draftPopupCd - dt);
+      // v74: Rival Slipstream Drafting behind Player for competitive straightaway overtakes
+      if (!player.levelComplete && !rv.finished && player.facing === rv.facing) {
+        const gapRivalBehind = (player.x - rv.x) * rv.facing;
+        const dyRivalDraft = Math.abs(player.y - rv.y);
+        if (gapRivalBehind >= 36 && gapRivalBehind <= 165 && dyRivalDraft <= 55 && Math.abs(rv.vx) > 120) {
+          rv.vx = Math.max(-390, Math.min(390, rv.vx + rv.facing * 165 * dt));
+          rv._draftTimer = (rv._draftTimer || 0) + dt;
+          if (rv._draftTimer > 0.36) {
+            rv._draftTimer = 0;
+            spawnBurst(toWX(rv.x - rv.facing * 12), toWY(rv.y - 20, activeLevel.height), 0xf97316, 2, 1.6, { additive: true, grav: 0.4, scale0: 0.44, scaleEnd: 0.04, life: 0.22 });
+          }
+        }
+      }
 
       // Proactive multi-platform lookahead + Roll-Dash straightaways + Wall-Kick climbing
       if (dir !== 0) {
@@ -5008,11 +5028,11 @@ function stepPhysics(dt, time) {
               const rPlatVx = Math.max(-240, Math.min(240, rv.ridingPlat.dx / _lastStepDt));
               rv.vx = Math.max(-440, Math.min(440, rv.vx + rPlatVx * 0.55));
             }
-            rv.vy = (needClimb || boosterAhead || vineAhead) ? -640 : -600;
+            rv.vy = ((needClimb || boosterAhead || vineAhead) ? -640 : -600) * (rv.jumpMul || 1);
             rv.grounded = false;
             rv.rolling = 0;
             rv.jumpCd = (boosterAhead || vineAhead) ? 0.44 : 0.38;
-          } else if (groundNear && groundFar && rv.rollCd <= 0 && rv.rolling <= 0 && Math.abs(dxGoal) > 150 && (pProg - rProg > -0.08)) {
+          } else if (groundNear && groundFar && rv.rollCd <= 0 && rv.rolling <= 0 && Math.abs(dxGoal) > (finalSprint > 1 ? 110 : 150) && (pProg - rProg > -0.08)) {
             // Trigger authentic Roll-Dash speed burst on open straightaways!
             rv.rolling = 0.44;
             rv.rollCd = 3.1;
@@ -5183,6 +5203,7 @@ function stepPhysics(dt, time) {
       const legTxt = player.hasAcorn ? 'Return!' : 'To Acorn';
       if (hs.pPct !== pStr) { hs.pPct = pStr; pDot.style.left = pStr; }
       if (hs.rPct !== rStr) { hs.rPct = rStr; rDot.style.left = rStr; }
+      if (hs.rAcorn !== rv.hasAcorn) { hs.rAcorn = rv.hasAcorn; rDot.classList.toggle('has-acorn', rv.hasAcorn); }
       if (hs.fPct !== fStr) {
         hs.fPct = fStr;
         const tFill = HUD_DOM.get('race-track-fill');
@@ -7340,7 +7361,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.73',
+    version: '1.0.74',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
