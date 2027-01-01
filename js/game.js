@@ -956,6 +956,7 @@ const player = {
   vineAngle: 0,
   vineLaunchTimer: 0,
   vineGraceTimer: 0,
+  vineGrabLock: false,
   plantTimer: 0,
   vineVel: 0,
   walkLeftSec: 0,
@@ -3089,7 +3090,7 @@ function loadLevel(levelId) {
     wallDir: 0, rolling: 0, rollAngle: 0, prevRollAngle: 0, rollDir: 1,
     bodyPitch: 0, bodyRoll: 0, headPitch: 0, headYaw: 0,
     camAnchorY: spY, camVelX: 0, camVelY: 0, camVelZ: 0, camLookX: 0,
-    hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, plantTimer: 0,
+    hasAcorn: false, onVine: null, vineLaunchTimer: 0, vineGraceTimer: 0, vineGrabLock: false, plantTimer: 0,
     walkLeftSec: 0, walkRightSec: 0,
     landedMarkers: new Set(), touchedSurfaces: new Set(),
     usedVine: false, wallJumped: false, onPlatform: null, rodeMover: false, triggeredCrumble: false, usedUpdraft: false, usedBoostRing: false, plantedCount: 0, levelComplete: false,
@@ -4110,69 +4111,7 @@ function stepPhysics(dt, time) {
   if (player.vineLaunchTimer > 0) player.vineLaunchTimer = Math.max(0, player.vineLaunchTimer - dt);
   if (player.plantTimer > 0) player.plantTimer = Math.max(0, player.plantTimer - dt);
 
-  // v52: Realistic gravity-driven pendulum vine physics (alpha = -(g/L)*sin(theta), phase-aware pumping, true tangential release)
-  if (player.onVine) {
-    const v = player.onVine;
-    const L = Math.max(90, v.length);
-    const VINE_G = 1480;
-    const inputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-    if (inputDir !== 0) player.facing = inputDir;
-    const gravAccel = -(VINE_G / L) * Math.sin(player.vineAngle);
-    const pumpingWith = inputDir === 0 || Math.abs(player.vineVel) < 0.55 || Math.sign(inputDir) === Math.sign(player.vineVel);
-    const phaseScale = 0.28 + 0.72 * Math.max(0, Math.cos(player.vineAngle));
-    const pumpAccel = inputDir * (490 / L) * phaseScale * (pumpingWith ? 1.0 : 0.52);
-    player.vineVel += (gravAccel + pumpAccel) * dt;
-    player.vineVel *= Math.exp(-0.22 * dt);
-    player.vineVel = Math.max(-4.4, Math.min(4.4, player.vineVel));
-    player.vineAngle += player.vineVel * dt;
-    const maxAngle = 1.30;
-    if (player.vineAngle > maxAngle) {
-      player.vineAngle = maxAngle;
-      if (player.vineVel > 0) player.vineVel *= -0.18;
-    } else if (player.vineAngle < -maxAngle) {
-      player.vineAngle = -maxAngle;
-      if (player.vineVel < 0) player.vineVel *= -0.18;
-    }
-    v.angle = player.vineAngle;
-    v.angVel = player.vineVel;
-    const handOffset = player.h * 0.58;
-    player.x = v.x + Math.sin(player.vineAngle) * L;
-    player.y = v.y + Math.cos(player.vineAngle) * L + handOffset;
-    player.vx = Math.cos(player.vineAngle) * player.vineVel * L;
-    player.vy = -Math.sin(player.vineAngle) * player.vineVel * L;
-    if (dynamicObjects.vineMesh) dynamicObjects.vineMesh.rotation.z = player.vineAngle;
-    if (keys.up) {
-      const tangVx = Math.cos(player.vineAngle) * player.vineVel * L;
-      const tangVy = -Math.sin(player.vineAngle) * player.vineVel * L;
-      const jumpKickY = -270 * jumpMul;
-      const jumpKickX = inputDir * 65;
-      player.vx = Math.max(-720, Math.min(720, tangVx + jumpKickX));
-      player.vy = Math.max(-680, Math.min(260, tangVy + jumpKickY));
-      if (Math.abs(player.vx) > 40) player.facing = Math.sign(player.vx);
-      v.angVel = player.vineVel * 0.68 - Math.sign(player.vx || player.facing) * 0.32;
-      player.onVine = null;
-      player.vineLaunchTimer = 0.60;
-      player.vineGraceTimer = 0.38;
-      player.jumpCutAllowed = false;
-      keys.up = false;
-      triggerSquash(1.24, 1.9);
-      player.earLagVel += 3.2;
-      player.exciteTimer = 0.55;
-      triggerHaptic(16);
-      spawnBurst(toWX(player.x), toWY(player.y - handOffset, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
-      SFX.jump();
-    }
-    return;
-  } else if (dynamicObjects.vineAnchor) {
-    const v = dynamicObjects.vineAnchor;
-    const L = Math.max(90, v.length);
-    const breeze = Math.sin(time * 1.45) * 0.36;
-    const freeAccel = -(1480 / L) * Math.sin(v.angle || 0) + breeze;
-    v.angVel = ((v.angVel || 0) + freeAccel * dt) * Math.exp(-0.95 * dt);
-    v.angle = Math.max(-1.32, Math.min(1.32, (v.angle || 0) + v.angVel * dt));
-  }
-
-  // v35: Update moving timber ferries/elevators and carry grounded player smoothly
+  // v35/v71: Update moving ferries & crumbling bridges BEFORE vine branch so world never freezes mid-swing
   if (dynamicObjects.movingPlatforms.length > 0) {
     for (let mi = 0; mi < dynamicObjects.movingPlatforms.length; mi++) {
       const mp = dynamicObjects.movingPlatforms[mi];
@@ -4228,6 +4167,71 @@ function stepPhysics(dt, time) {
         cp.mesh.scale.set(s, s, s);
       }
     }
+  }
+
+  // v52/v71: Realistic gravity-driven pendulum vine physics + vineGrabLock preventing instant jump-hold eject
+  if (player.onVine) {
+    const v = player.onVine;
+    const L = Math.max(90, v.length);
+    const VINE_G = 1480;
+    const inputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    if (inputDir !== 0) player.facing = inputDir;
+    if (!keys.up) player.vineGrabLock = false;
+    player.jumpMeterVal = Math.max(0, player.jumpMeterVal - dt * 4.5);
+    const gravAccel = -(VINE_G / L) * Math.sin(player.vineAngle);
+    const pumpingWith = inputDir === 0 || Math.abs(player.vineVel) < 0.55 || Math.sign(inputDir) === Math.sign(player.vineVel);
+    const phaseScale = 0.28 + 0.72 * Math.max(0, Math.cos(player.vineAngle));
+    const pumpAccel = inputDir * (490 / L) * phaseScale * (pumpingWith ? 1.0 : 0.52);
+    player.vineVel += (gravAccel + pumpAccel) * dt;
+    player.vineVel *= Math.exp(-0.22 * dt);
+    player.vineVel = Math.max(-4.4, Math.min(4.4, player.vineVel));
+    player.vineAngle += player.vineVel * dt;
+    const maxAngle = 1.30;
+    if (player.vineAngle > maxAngle) {
+      player.vineAngle = maxAngle;
+      if (player.vineVel > 0) player.vineVel *= -0.18;
+    } else if (player.vineAngle < -maxAngle) {
+      player.vineAngle = -maxAngle;
+      if (player.vineVel < 0) player.vineVel *= -0.18;
+    }
+    v.angle = player.vineAngle;
+    v.angVel = player.vineVel;
+    const handOffset = player.h * 0.58;
+    player.x = v.x + Math.sin(player.vineAngle) * L;
+    player.y = v.y + Math.cos(player.vineAngle) * L + handOffset;
+    player.vx = Math.cos(player.vineAngle) * player.vineVel * L;
+    player.vy = -Math.sin(player.vineAngle) * player.vineVel * L;
+    if (dynamicObjects.vineMesh) dynamicObjects.vineMesh.rotation.z = player.vineAngle;
+    if (keys.up && !player.vineGrabLock) {
+      const tangVx = Math.cos(player.vineAngle) * player.vineVel * L;
+      const tangVy = -Math.sin(player.vineAngle) * player.vineVel * L;
+      const jumpKickY = -270 * jumpMul;
+      const jumpKickX = inputDir * 65;
+      player.vx = Math.max(-720, Math.min(720, tangVx + jumpKickX));
+      player.vy = Math.max(-680, Math.min(260, tangVy + jumpKickY));
+      if (Math.abs(player.vx) > 40) player.facing = Math.sign(player.vx);
+      v.angVel = player.vineVel * 0.68 - Math.sign(player.vx || player.facing) * 0.32;
+      player.onVine = null;
+      player.vineGrabLock = false;
+      player.vineLaunchTimer = 0.60;
+      player.vineGraceTimer = 0.38;
+      player.jumpCutAllowed = false;
+      keys.up = false;
+      triggerSquash(1.24, 1.9);
+      player.earLagVel += 3.2;
+      player.exciteTimer = 0.55;
+      triggerHaptic(16);
+      spawnBurst(toWX(player.x), toWY(player.y - handOffset, activeLevel.height), 0xd9f99d, 9, 3.2, { additive: true, grav: 1.8, scale0: 0.9, scaleEnd: 0.05, life: 0.42 });
+      SFX.jump();
+    }
+    return;
+  } else if (dynamicObjects.vineAnchor) {
+    const v = dynamicObjects.vineAnchor;
+    const L = Math.max(90, v.length);
+    const breeze = Math.sin(time * 1.45) * 0.36;
+    const freeAccel = -(1480 / L) * Math.sin(v.angle || 0) + breeze;
+    v.angVel = ((v.angVel || 0) + freeAccel * dt) * Math.exp(-0.95 * dt);
+    v.angle = Math.max(-1.32, Math.min(1.32, (v.angle || 0) + v.angVel * dt));
   }
 
   // Timers for responsive platforming (coyote time + jump buffer + roll cooldown)
@@ -4603,6 +4607,7 @@ function stepPhysics(dt, time) {
       player.earLagVel -= 4.0 + impact * 6.0;
       addCamShake(impact * 0.18);
       SFX.land(impact);
+      if (impact > 0.35) triggerHaptic(Math.round(8 + impact * 10));
       spawnBurst(toWX(player.x), toWY(player.y, activeLevel.height) + 0.05, 0xe7d8c0, 5 + Math.round(impact * 5), 1.6 + impact * 1.4, { grav: 4.2, scale0: 0.75 + impact * 0.4, scaleEnd: 0.05, life: 0.38 });
     }
     player.vy = 0;
@@ -4620,6 +4625,7 @@ function stepPhysics(dt, time) {
     } else {
       player.y = p.y + p.h + player.h;
       player.vy = 0;
+      player.jumpCutAllowed = false;
       triggerSquash(0.88, -1.2);
       addCamShake(0.06);
     }
@@ -4745,12 +4751,18 @@ function stepPhysics(dt, time) {
     const dMid = Math.hypot(player.x - midX, handY - midY);
     if (dTip < 46 || dMid < 38) {
       player.onVine = v;
+      player.vineGrabLock = Boolean(keys.up);
+      player.rolling = 0;
+      player.rollAngle = 0;
+      player.jumpHoldTime = 0;
+      player.jumpCutAllowed = false;
       player.vineAngle = Math.max(-1.22, Math.min(1.22, Math.atan2(player.x - v.x, Math.max(24, handY - v.y))));
       const tangSpeed = player.vx * Math.cos(player.vineAngle) - player.vy * Math.sin(player.vineAngle);
       player.vineVel = Math.max(-4.2, Math.min(4.2, (tangSpeed / L) * 0.94 + (v.angVel || 0) * 0.25));
       v.angle = player.vineAngle;
       v.angVel = player.vineVel;
       player.usedVine = true;
+      triggerHaptic(12);
       SFX.shaman();
     }
   }
@@ -7281,7 +7293,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.70',
+    version: '1.0.71',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
