@@ -1669,22 +1669,35 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(mistIM);
   dynamicObjects.mistRibbonsIM = mistIM;
 
-  // 3. INSTANCED MULTI-TIER BRANCHING FOREST (Collapses ~1,400 meshes -> 8 InstancedMesh draw calls for 60 FPS!)
-  const barkMat = new THREE.MeshLambertMaterial({
-    color: '#75563e',
-    map: PROC_TEX.wood.map
-  });
-  const moundMat = new THREE.MeshLambertMaterial({
-    color: '#578d39',
-    map: PROC_TEX.grass.map
-  });
-  const oakLeafSun = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafOak, color: '#edf5dd', alphaTest: 0.38, side: THREE.DoubleSide });
-  const oakLeafMid = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafOak, color: '#bed4a6', alphaTest: 0.38, side: THREE.DoubleSide });
-  const oakLeafShade = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafOak, color: '#7e9b6c', alphaTest: 0.38, side: THREE.DoubleSide });
-  const pineLeafSun = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafPine, color: '#cfe0c0', alphaTest: 0.36, side: THREE.DoubleSide });
-  const pineLeafShade = new THREE.MeshLambertMaterial({ map: PROC_TEX.leafPine, color: '#8ca87d', alphaTest: 0.36, side: THREE.DoubleSide });
-  const treeShadowMat = new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.56, depthWrite: false });
-  const rootTuftMat = new THREE.MeshLambertMaterial({ map: PROC_TEX.grassCard, color: '#9ed16b', alphaTest: 0.34, side: THREE.DoubleSide });
+  // 3. INSTANCED MULTI-TIER BRANCHING FOREST (v1.0.81: Hoisted 9 materials + 5 geos -> zero per-stage GPU churn)
+  if (!buildMeadowBackdrop._forestShared) {
+    const mkL = (o) => { const m = new THREE.MeshLambertMaterial(o); m.userData.shared = true; return m; };
+    const treeShadowMat = new THREE.MeshBasicMaterial({ map: PROC_TEX.shadowDisc, transparent: true, opacity: 0.56, depthWrite: false });
+    treeShadowMat.userData.shared = true;
+    const branchUnitGeo = new THREE.CylinderGeometry(0.72, 1.0, 1.0, 6);
+    const moundUnitGeo = new THREE.SphereGeometry(1.0, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    const cardGeo = new THREE.PlaneGeometry(1.52, 1.52);
+    const discGeo = new THREE.PlaneGeometry(1.0, 1.0);
+    const tuftGeo = new THREE.PlaneGeometry(0.85, 0.65);
+    for (const g of [branchUnitGeo, moundUnitGeo, cardGeo, discGeo, tuftGeo]) SHARED_GEOS.add(g);
+    buildMeadowBackdrop._forestShared = {
+      barkMat: mkL({ color: '#75563e', map: PROC_TEX.wood.map }),
+      moundMat: mkL({ color: '#578d39', map: PROC_TEX.grass.map }),
+      oakLeafSun: mkL({ map: PROC_TEX.leafOak, color: '#edf5dd', alphaTest: 0.38, side: THREE.DoubleSide }),
+      oakLeafMid: mkL({ map: PROC_TEX.leafOak, color: '#bed4a6', alphaTest: 0.38, side: THREE.DoubleSide }),
+      oakLeafShade: mkL({ map: PROC_TEX.leafOak, color: '#7e9b6c', alphaTest: 0.38, side: THREE.DoubleSide }),
+      pineLeafSun: mkL({ map: PROC_TEX.leafPine, color: '#cfe0c0', alphaTest: 0.36, side: THREE.DoubleSide }),
+      pineLeafShade: mkL({ map: PROC_TEX.leafPine, color: '#8ca87d', alphaTest: 0.36, side: THREE.DoubleSide }),
+      treeShadowMat,
+      rootTuftMat: mkL({ map: PROC_TEX.grassCard, color: '#9ed16b', alphaTest: 0.34, side: THREE.DoubleSide }),
+      branchUnitGeo, moundUnitGeo, cardGeo, discGeo, tuftGeo
+    };
+  }
+  const {
+    barkMat, moundMat, oakLeafSun, oakLeafMid, oakLeafShade,
+    pineLeafSun, pineLeafShade, treeShadowMat, rootTuftMat,
+    branchUnitGeo, moundUnitGeo, cardGeo, discGeo, tuftGeo
+  } = buildMeadowBackdrop._forestShared;
 
   const branchMatrices = [];
   const moundMatrices = [];
@@ -1905,12 +1918,6 @@ function buildMeadowBackdrop(level) {
     worldGroup.add(im);
     return im;
   }
-
-  const branchUnitGeo = new THREE.CylinderGeometry(0.72, 1.0, 1.0, 6);
-  const moundUnitGeo = new THREE.SphereGeometry(1.0, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  const cardGeo = new THREE.PlaneGeometry(1.52, 1.52);
-  const discGeo = new THREE.PlaneGeometry(1.0, 1.0);
-  const tuftGeo = new THREE.PlaneGeometry(0.85, 0.65);
 
   addInstanced(branchUnitGeo, barkMat, branchMatrices, 0.16);
   addInstanced(moundUnitGeo, moundMat, moundMatrices);
@@ -2153,17 +2160,48 @@ function buildMeadowBackdrop(level) {
   worldGroup.add(firefliesIM);
   dynamicObjects.firefliesIM = firefliesIM;
 
-  // v23: Instanced flittering meadow butterflies (1 draw call, zero texture overhead)
+  // v23 + v1.0.81: Hoisted wildlife & foreground reed GPU assets (8 cached resources — zero per-stage churn)
+  if (!buildMeadowBackdrop._wildlifeShared) {
+    const bWingGeo = new THREE.BufferGeometry();
+    bWingGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      0, 0, -0.04,   -0.22, 0.14, 0.08,   -0.16, 0.02, -0.14,
+      0, 0, -0.04,    0.16, 0.02, -0.14,   0.22, 0.14, 0.08
+    ]), 3));
+    bWingGeo.computeVertexNormals();
+    const bFlyMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+    bFlyMat.userData.shared = true;
+
+    const birdGeo = new THREE.BufferGeometry();
+    birdGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      0, 0, 0,   -0.48, 0.18, 0.08,  -0.16, -0.02, -0.06,
+      0, 0, 0,    0.16, -0.02, -0.06,  0.48, 0.18, 0.08
+    ]), 3));
+    birdGeo.computeVertexNormals();
+    const birdMat = new THREE.MeshBasicMaterial({ color: 0x3b5870, side: THREE.DoubleSide, transparent: true, opacity: 0.62, fog: false });
+    birdMat.userData.shared = true;
+
+    const reedGeo = new THREE.BufferGeometry();
+    reedGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      -0.055, 0.00, 0.00,   0.055, 0.00, 0.00,  -0.036, 0.54, 0.03,
+       0.055, 0.00, 0.00,   0.036, 0.54, 0.03,  -0.036, 0.54, 0.03,
+      -0.036, 0.54, 0.03,   0.036, 0.54, 0.03,   0.000, 1.00, 0.11
+    ]), 3));
+    reedGeo.computeVertexNormals();
+    const reedMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.88, fog: false });
+    reedMat.userData.shared = true;
+
+    const dGeo = new THREE.OctahedronGeometry(0.055, 0);
+    const dMat = new THREE.MeshBasicMaterial({ color: '#fffbeb', transparent: true, opacity: 0.78, depthWrite: false });
+    dMat.userData.shared = true;
+
+    for (const g of [bWingGeo, birdGeo, reedGeo, dGeo]) SHARED_GEOS.add(g);
+    buildMeadowBackdrop._wildlifeShared = { bWingGeo, bFlyMat, birdGeo, birdMat, reedGeo, reedMat, dGeo, dMat };
+  }
+  const WS = buildMeadowBackdrop._wildlifeShared;
+  WS.birdMat.color.setHex(shaderState.sunset ? 0x4b3340 : 0x3b5870);
+
   const bFlyCount = isMobileViewport() ? 8 : 14;
-  const bWingGeo = new THREE.BufferGeometry();
-  const bwVerts = new Float32Array([
-    0, 0, -0.04,   -0.22, 0.14, 0.08,   -0.16, 0.02, -0.14,
-    0, 0, -0.04,    0.16, 0.02, -0.14,   0.22, 0.14, 0.08
-  ]);
-  bWingGeo.setAttribute('position', new THREE.BufferAttribute(bwVerts, 3));
-  bWingGeo.computeVertexNormals();
-  const bFlyMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
-  const bFlyIM = new THREE.InstancedMesh(bWingGeo, bFlyMat, bFlyCount);
+  const bFlyIM = new THREE.InstancedMesh(WS.bWingGeo, WS.bFlyMat, bFlyCount);
   const bPalette = [0xfff3c4, 0xfdba74, 0xf9a8d4, 0xbae6fd, 0xfef08a];
   const bData = [];
   const tmpColor = new THREE.Color();
@@ -2188,23 +2226,9 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.butterfliesIM = bFlyIM;
   dynamicObjects.butterflies = bData;
 
-  // v23: Instanced distant horizon gliding birds (1 draw call, gentle silhouette depth)
+  // v23: Instanced distant horizon gliding birds (1 draw call, cached geo/mat)
   const birdCount = isMobileViewport() ? 5 : 8;
-  const birdGeo = new THREE.BufferGeometry();
-  const birdVerts = new Float32Array([
-    0, 0, 0,   -0.48, 0.18, 0.08,  -0.16, -0.02, -0.06,
-    0, 0, 0,    0.16, -0.02, -0.06,  0.48, 0.18, 0.08
-  ]);
-  birdGeo.setAttribute('position', new THREE.BufferAttribute(birdVerts, 3));
-  birdGeo.computeVertexNormals();
-  const birdMat = new THREE.MeshBasicMaterial({
-    color: shaderState.sunset ? 0x4b3340 : 0x3b5870,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.62,
-    fog: false
-  });
-  const birdIM = new THREE.InstancedMesh(birdGeo, birdMat, birdCount);
+  const birdIM = new THREE.InstancedMesh(WS.birdGeo, WS.birdMat, birdCount);
   const birdList = [];
   for (let i = 0; i < birdCount; i++) {
     birdList.push({
@@ -2221,26 +2245,11 @@ function buildMeadowBackdrop(level) {
   dynamicObjects.birdsIM = birdIM;
   dynamicObjects.birds = birdList;
 
-  // v33: Instanced near-camera foreground parallax meadow reeds (1 draw call, organic diorama framing)
-  const reedGeo = new THREE.BufferGeometry();
-  const rVerts = new Float32Array([
-    -0.055, 0.00, 0.00,   0.055, 0.00, 0.00,  -0.036, 0.54, 0.03,
-     0.055, 0.00, 0.00,   0.036, 0.54, 0.03,  -0.036, 0.54, 0.03,
-    -0.036, 0.54, 0.03,   0.036, 0.54, 0.03,   0.000, 1.00, 0.11
-  ]);
-  reedGeo.setAttribute('position', new THREE.BufferAttribute(rVerts, 3));
-  reedGeo.computeVertexNormals();
-  const reedMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.88,
-    fog: false
-  });
+  // v33: Instanced near-camera foreground parallax meadow reeds (1 draw call, cached geo/mat)
   const fgClusterCount = isMobileViewport() ? 7 : 12;
   const bladesPerCluster = 4;
   const fgTotal = fgClusterCount * bladesPerCluster;
-  const fgReedsIM = new THREE.InstancedMesh(reedGeo, reedMat, fgTotal);
+  const fgReedsIM = new THREE.InstancedMesh(WS.reedGeo, WS.reedMat, fgTotal);
   const fgPalette = [0x1c4a2b, 0x245932, 0x2d6838, 0x173c24, 0x356e3a];
   const fgColor = new THREE.Color();
   const fgData = [];
@@ -2284,9 +2293,7 @@ function buildMeadowBackdrop(level) {
   // v41: Instanced drifting meadow dandelion fluff on warm meadow stages (1 draw call)
   if (level.id !== 'stage-07') {
     const dCount = isMobileViewport() ? 10 : 18;
-    const dGeo = new THREE.OctahedronGeometry(0.055, 0);
-    const dMat = new THREE.MeshBasicMaterial({ color: '#fffbeb', transparent: true, opacity: 0.78, depthWrite: false });
-    const dIM = new THREE.InstancedMesh(dGeo, dMat, dCount);
+    const dIM = new THREE.InstancedMesh(WS.dGeo, WS.dMat, dCount);
     const dList = [];
     for (let i = 0; i < dCount; i++) {
       const dx = hash2(i, 11, 211) * (worldW + 6) - 2;
@@ -7509,7 +7516,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.80',
+    version: '1.0.81',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
