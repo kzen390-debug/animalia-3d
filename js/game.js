@@ -5114,8 +5114,9 @@ function stepPhysics(dt, time) {
       : Math.max(0, Math.min(1, 1.0 - (acornPt ? Math.hypot(rv.x - acornPt.x, rv.y - acornPt.y) / leg1Dist : 0))));
 
     if (goalTarget && !rv.finished) {
-      if (rv.grounded && rv.ridingPlat && rv.ridingPlat.dx) {
-        rv.x += rv.ridingPlat.dx;
+      if (rv.grounded && rv.ridingPlat) {
+        if (rv.ridingPlat.dx) rv.x += rv.ridingPlat.dx;
+        if (rv.ridingPlat.dy) rv.y += rv.ridingPlat.dy;
       }
       const dxGoal = goalTarget.x - rv.x;
       let dir = Math.abs(dxGoal) > 10 ? Math.sign(dxGoal) : 0;
@@ -5378,17 +5379,38 @@ function stepPhysics(dt, time) {
       const prevRX = rv.x;
       const prevRY = rv.y;
       rv.x = Math.max(24, Math.min(activeLevel.width - 24, rv.x + rv.vx * dt));
-      // Solid X-axis wall push-out so rival bounces cleanly off vertical shafts
+      // Solid X-axis wall push-out + v1.0.98 Rival Toe-Clip Ledge Mantle
       for (let pi = 0; pi < cachedPlatforms.length; pi++) {
         const p = cachedPlatforms[pi];
         if (p.collapsed) continue;
         if (rv.y - 8 > p.y && rv.y - 42 < p.y + p.h) {
-          if (rv.x + 15 > p.x && prevRX + 15 <= p.x + 8) {
-            rv.x = p.x - 15;
-            rv.vx = Math.min(0, rv.vx);
-          } else if (rv.x - 15 < p.x + p.w && prevRX - 15 >= p.x + p.w - 8) {
-            rv.x = p.x + p.w + 15;
-            rv.vx = Math.max(0, rv.vx);
+          const hitL = rv.x + 15 > p.x && prevRX + 15 <= p.x + 8;
+          const hitR = rv.x - 15 < p.x + p.w && prevRX - 15 >= p.x + p.w - 8;
+          if (hitL || hitR) {
+            const rvMantleTol = 18;
+            if (!rv.grounded && rv.vy >= -90 && rv.vy <= 260 && rv.y <= p.y + rvMantleTol) {
+              let rvMantleClear = true;
+              for (let mi = 0; mi < cachedPlatforms.length; mi++) {
+                const mp = cachedPlatforms[mi];
+                if (mp === p || mp.collapsed) continue;
+                if (rv.x + 15 > mp.x && rv.x - 15 < mp.x + mp.w && p.y > mp.y + 4 && p.y - 44 < mp.y + mp.h - 4) {
+                  rvMantleClear = false;
+                  break;
+                }
+              }
+              if (rvMantleClear) {
+                rv.y = p.y;
+                rv.vy = Math.min(rv.vy, -60);
+                continue;
+              }
+            }
+            if (hitL) {
+              rv.x = p.x - 15;
+              rv.vx = Math.min(0, rv.vx);
+            } else {
+              rv.x = p.x + p.w + 15;
+              rv.vx = Math.max(0, rv.vx);
+            }
           }
         }
       }
@@ -5408,8 +5430,33 @@ function stepPhysics(dt, time) {
             const prevPlatBot = prevPlatY + p.h;
             const curPlatBot = p.y + p.h;
             if (prevRY - 44 >= prevPlatBot - 10 && rv.y - 44 < curPlatBot) {
-              rv.y = curPlatBot + 44;
-              rv.vy = 0;
+              // v1.0.98: Rival upward ceiling corner-nudge (12px) around overhang lips
+              const rvLeftOv = (rv.x + 15) - p.x;
+              const rvRightOv = (p.x + p.w) - (rv.x - 15);
+              const rvCornerSnap = 12;
+              let rvNudgeX = null;
+              if (rvLeftOv > 0 && rvLeftOv <= rvCornerSnap && rv.vx <= 60) {
+                rvNudgeX = Math.max(24, p.x - 16);
+              } else if (rvRightOv > 0 && rvRightOv <= rvCornerSnap && rv.vx >= -60) {
+                rvNudgeX = Math.min(activeLevel.width - 24, p.x + p.w + 16);
+              }
+              let rvNudgeClear = rvNudgeX !== null;
+              if (rvNudgeClear) {
+                for (let ni = 0; ni < cachedPlatforms.length; ni++) {
+                  const np = cachedPlatforms[ni];
+                  if (np === p || np.collapsed) continue;
+                  if (rvNudgeX + 15 > np.x && rvNudgeX - 15 < np.x + np.w && rv.y > np.y + 4 && rv.y - 44 < np.y + np.h - 4) {
+                    rvNudgeClear = false;
+                    break;
+                  }
+                }
+              }
+              if (rvNudgeClear) {
+                rv.x = rvNudgeX;
+              } else {
+                rv.y = curPlatBot + 44;
+                rv.vy = 0;
+              }
             }
           }
         }
@@ -7895,7 +7942,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.97',
+    version: '1.0.98',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
