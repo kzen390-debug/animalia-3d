@@ -6952,6 +6952,7 @@ function animate(now) {
         let floorY = activeLevel.height + 200;
         for (let i = 0; i < cachedPlatforms.length; i++) {
           const p = cachedPlatforms[i];
+          if (p.collapsed || p.solid === false) continue; // v1.1.4: Never project shadow onto collapsed crumble bridges
           if (renderPxX + player.w * 0.45 > p.x && renderPxX - player.w * 0.45 < p.x + p.w && p.y >= renderPxY - 8) {
             if (p.y < floorY) floorY = p.y;
           }
@@ -7243,15 +7244,27 @@ function animate(now) {
         ? (2.65 + Math.sin(t * 8.5) * 0.45 + Math.sin(t * 17.0) * 0.18)
         : (1.75 + Math.sin(t * 6.5) * 0.26);
     }
-    // Cozy rising chimney smoke wisps from the storybook burrow cottage (reuses dustIM pool — 0 extra draw calls)
+    // Cozy rising chimney smoke wisps + v1.1.4 Leg-2 Golden Welcome Embers around the Burrow Finish Arch (0 extra draw calls)
     if (dynamicObjects.burrowMesh) {
+      const bm = dynamicObjects.burrowMesh;
+      const leg2Home = Boolean(player.hasAcorn && activeLevel.id !== 'home');
       player.chimneySmokeTimer -= dt;
       if (player.chimneySmokeTimer <= 0) {
-        player.chimneySmokeTimer = 0.85 + Math.random() * 0.45;
-        const bm = dynamicObjects.burrowMesh;
+        player.chimneySmokeTimer = (leg2Home ? 0.58 : 0.85) + Math.random() * 0.40;
         spawnBurst(bm.position.x + 0.64, bm.position.y + 2.02, 0xf8fafc, 1, 0.42, {
           grav: -0.95, scale0: 0.48, scaleEnd: 1.15, life: 1.35
         });
+      }
+      if (leg2Home) {
+        const dBurrow = Math.hypot(targetX - bm.position.x, targetY - bm.position.y);
+        if (dBurrow < 7.5 && Math.random() < dt * (4.0 + (1 - dBurrow / 7.5) * 6.0)) {
+          spawnBurst(
+            bm.position.x + (Math.random() - 0.5) * 1.9,
+            bm.position.y + 0.25 + Math.random() * 1.25,
+            0xfde047, 1, 0.85,
+            { additive: true, grav: -0.85, scale0: 0.45, scaleEnd: 0.04, life: 0.44 }
+          );
+        }
       }
     }
 
@@ -7567,13 +7580,25 @@ function animate(now) {
         const rvRibAmp = 0.18 + rvTurbo * 0.09;
         if (rj.rivalRibbonL) rj.rivalRibbonL.rotation.x = rvRibBase + Math.sin(t * rvRibFreq) * rvRibAmp;
         if (rj.rivalRibbonR) rj.rivalRibbonR.rotation.x = rvRibBase + Math.cos(t * rvRibFreq + 0.8) * rvRibAmp;
+        // v1.1.4: Expressive Rival 2.5D Eye Blink + Thrill Wide-Eye + Victory Squint
+        if (rj.eyeL || rj.eyeR) {
+          if (typeof rv._blinkCd !== 'number') rv._blinkCd = 2.2 + Math.random() * 2.0;
+          rv._blinkCd -= dt;
+          if (rv._blinkCd <= -0.13) rv._blinkCd = 2.4 + Math.random() * 2.8;
+          const rvBlinkY = rv._blinkCd < 0 ? (1.0 - Math.sin((-rv._blinkCd / 0.13) * Math.PI) * 0.88) : 1.0;
+          const rvEyeY = rvCelebrate
+            ? Math.min(rvBlinkY, 0.68)
+            : ((rvBoostFlight || rvFastFallW || rvWallKickPose) && rvBlinkY > 0.7 ? rvBlinkY * 1.12 : rvBlinkY);
+          if (rj.eyeL) rj.eyeL.scale.set(1, rvEyeY, 1);
+          if (rj.eyeR) rj.eyeR.scale.set(1, rvEyeY, 1);
+        }
       }
-      // v72: Ground-projected rival contact shadow (never floats in midair over jumps or pits)
+      // v72 + v1.1.4: Ground-projected rival contact shadow (skips collapsed/non-solid bridges, height opacity fade & roll stretch)
       if (rv.shadowMesh) {
         let shadowFloorY = null;
         for (let pi = 0; pi < cachedPlatforms.length; pi++) {
           const p = cachedPlatforms[pi];
-          if (p.collapsed) continue;
+          if (p.collapsed || p.solid === false) continue;
           if (rv.x >= p.x - 10 && rv.x <= p.x + p.w + 10 && p.y >= rv.y - 6) {
             if (shadowFloorY === null || p.y < shadowFloorY) shadowFloorY = p.y;
           }
@@ -7583,7 +7608,8 @@ function animate(now) {
           const sScale = Math.max(0.32, 1.0 - hGap / 260);
           rv.shadowMesh.visible = true;
           rv.shadowMesh.position.set(toWX(rv.x), toWY(shadowFloorY, activeLevel.height) + 0.026, -0.42);
-          rv.shadowMesh.scale.set(sScale, sScale, 1);
+          rv.shadowMesh.scale.set(sScale * (rv.rolling > 0 ? 1.12 : 1.0), sScale, 1);
+          if (rv.shadowMesh.material) rv.shadowMesh.material.opacity = Math.max(0.08, 0.44 - hGap * 0.0014);
         } else {
           rv.shadowMesh.visible = false;
         }
@@ -8131,7 +8157,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.3',
+    version: '1.1.4',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
