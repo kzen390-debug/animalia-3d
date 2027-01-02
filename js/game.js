@@ -1521,6 +1521,24 @@ function sweptPointDist(x0, y0, dx, dy, len2, tx, ty) {
   return Math.hypot((x0 + dx * t) - tx, (y0 + dy * t) - ty);
 }
 
+// v59 + v1.1.7: Hoisted guaranteed-solid pit respawn helper (skips collapsed, non-solid, crumble & spring pads)
+function findSafeRespawnPoint(prefX, prefY) {
+  let best = null;
+  let bestScore = Infinity;
+  for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+    const p = cachedPlatforms[pi];
+    if (p.collapsed || p.solid === false || p.crumble || p.kind === 'spring' || p.w < 60) continue;
+    const pad = Math.min(34, p.w * 0.25);
+    const cx = Math.max(p.x + pad, Math.min(p.x + p.w - pad, prefX));
+    const score = Math.abs(cx - prefX) + Math.abs(p.y - prefY) * 0.35;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { x: cx, y: p.y };
+    }
+  }
+  return best || { x: activeLevel.spawn.x, y: activeLevel.spawn.y };
+}
+
 // Critically-damped spring smoothing (frame-rate independent, zero overshoot jitter)
 function smoothDamp(current, target, stateObj, velKey, smoothTime, dt) {
   const omega = 2.0 / Math.max(0.0001, smoothTime);
@@ -4823,7 +4841,7 @@ function stepPhysics(dt, time) {
 
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
-    if (p.collapsed) continue;
+    if (p.collapsed || p.solid === false) continue;
     if (player.y > p.y + PHYS.ledgeSnapPx && player.y - player.h < p.y + p.h - 4) {
       const overlapL = (player.x + bodyHalfW) - p.x;
       const overlapR = (p.x + p.w) - (player.x - bodyHalfW);
@@ -4834,7 +4852,7 @@ function stepPhysics(dt, time) {
           let mantleClear = true;
           for (let mi = 0; mi < allPlatforms.length; mi++) {
             const mp = allPlatforms[mi];
-            if (mp === p || mp.collapsed) continue;
+            if (mp === p || mp.collapsed || mp.solid === false) continue;
             if (player.x + bodyHalfW > mp.x && player.x - bodyHalfW < mp.x + mp.w && p.y > mp.y + 4 && p.y - player.h < mp.y + mp.h - 4) {
               mantleClear = false;
               break;
@@ -4904,7 +4922,7 @@ function stepPhysics(dt, time) {
 
   for (let pi = 0; pi < allPlatforms.length; pi++) {
     const p = allPlatforms[pi];
-    if (p.collapsed) continue;
+    if (p.collapsed || p.solid === false) continue;
     if (player.x + bodyHalfW > p.x && player.x - bodyHalfW < p.x + p.w) {
       const prevPlatY = p.y - (p.dy || 0);
       const prevPlatBottom = (p.y + p.h) - (p.dy || 0);
@@ -4950,6 +4968,9 @@ function stepPhysics(dt, time) {
     player.grounded = false;
     player.onPlatform = null;
     player.coyoteTimer = 0;
+    player.wallCoyoteTimer = 0;
+    player.wallCoyoteDir = 0;
+    player.vineLaunchTimer = 0;
     player.jumpBufferTimer = 0;
     player.jumpCutAllowed = false;
     if (superBounce) player.rollCooldown = 0;
@@ -5024,7 +5045,7 @@ function stepPhysics(dt, time) {
     if (nudgeClear) {
       for (let ni = 0; ni < allPlatforms.length; ni++) {
         const np = allPlatforms[ni];
-        if (np === p || np.collapsed) continue;
+        if (np === p || np.collapsed || np.solid === false) continue;
         if (nudgeX + bodyHalfW > np.x && nudgeX - bodyHalfW < np.x + np.w && player.y > np.y + 4 && player.y - player.h < np.y + np.h - 4) {
           nudgeClear = false;
           break;
@@ -5052,29 +5073,11 @@ function stepPhysics(dt, time) {
   }
 
   // v63: Track last guaranteed-solid platform ledge (fixed player.onPlatform reference)
-  if (player.grounded && player.onPlatform && !player.onPlatform.crumble && !player.onPlatform.collapsed && player.onPlatform.kind !== 'spring') {
+  if (player.grounded && player.onPlatform && !player.onPlatform.crumble && !player.onPlatform.collapsed && player.onPlatform.solid !== false && player.onPlatform.kind !== 'spring') {
     const gp = player.onPlatform;
     const pad = Math.min(34, gp.w * 0.25);
     player.lastSafeX = Math.max(gp.x + pad, Math.min(gp.x + gp.w - pad, player.x));
     player.lastSafeY = gp.y;
-  }
-
-  // v59: Guaranteed-solid pit respawn helper (never spawns over empty holes!)
-  function findSafeRespawnPoint(prefX, prefY) {
-    let best = null;
-    let bestScore = Infinity;
-    for (let pi = 0; pi < cachedPlatforms.length; pi++) {
-      const p = cachedPlatforms[pi];
-      if (p.collapsed || p.crumble || p.kind === 'spring' || p.w < 60) continue;
-      const pad = Math.min(34, p.w * 0.25);
-      const cx = Math.max(p.x + pad, Math.min(p.x + p.w - pad, prefX));
-      const score = Math.abs(cx - prefX) + Math.abs(p.y - prefY) * 0.35;
-      if (score < bestScore) {
-        bestScore = score;
-        best = { x: cx, y: p.y };
-      }
-    }
-    return best || { x: activeLevel.spawn.x, y: activeLevel.spawn.y };
   }
 
   // Fall safety respawn (uses lit checkpoint or last safe solid ledge, never spawns in mid-air!)
@@ -5109,24 +5112,17 @@ function stepPhysics(dt, time) {
     spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.05, 'SAFE RESPAWN', 'combo');
   }
 
-  // v1.1.3: Swept segment-to-point pickup helper so high-speed booster/roll launches never tunnel past coins, checkpoints, Acorn or Burrow
+  // v1.1.3 + v1.1.7: Zero-alloc swept segment-to-point pickup & vine-catch kinematics
   const pPrevX = (typeof player.prevX === 'number') ? player.prevX : player.x;
   const pPrevY = (typeof player.prevY === 'number') ? player.prevY : player.y;
   const pMoveDx = player.x - pPrevX;
   const pMoveDy = player.y - pPrevY;
   const pMoveLen2 = pMoveDx * pMoveDx + pMoveDy * pMoveDy;
-  const pSweptDist = (tx, ty, yOff) => {
-    const sy = pPrevY - yOff;
-    const t = pMoveLen2 > 1e-4
-      ? Math.max(0, Math.min(1, ((tx - pPrevX) * pMoveDx + (ty - sy) * pMoveDy) / pMoveLen2))
-      : 1;
-    return Math.hypot((pPrevX + pMoveDx * t) - tx, (sy + pMoveDy * t) - ty);
-  };
 
   // v27 + v1.1.3: Check Meadow Lantern Checkpoints (swept)
   for (let ci = 0; ci < dynamicObjects.checkpoints.length; ci++) {
     const cp = dynamicObjects.checkpoints[ci];
-    if (!cp.lit && pSweptDist(cp.data.x, cp.data.y - 24, 24) < 58) {
+    if (!cp.lit && sweptPointDist(pPrevX, pPrevY - 24, pMoveDx, pMoveDy, pMoveLen2, cp.data.x, cp.data.y - 24) < 58) {
       cp.lit = true;
       cp.swingVel = 4.2 * (player.vx >= 0 ? 1 : -1);
       cp.glassMat.color.set('#fef08a');
@@ -5151,7 +5147,7 @@ function stepPhysics(dt, time) {
     for (let ci = 0; ci < dynamicObjects.coins.length; ci++) {
       const coin = dynamicObjects.coins[ci];
       if (coin.collected) continue;
-      if (pSweptDist(coin.x, coin.y, 24) < _perks.coinRadius) {
+      if (sweptPointDist(pPrevX, pPrevY - 24, pMoveDx, pMoveDy, pMoveLen2, coin.x, coin.y) < _perks.coinRadius) {
         coin.collected = true;
         anyCollected = true;
         _tmpObj3D.position.set(coin.wx, coin.wy, 0);
@@ -5179,8 +5175,9 @@ function stepPhysics(dt, time) {
     const tipY = v.y + Math.cos(vAng) * L;
     const midX = v.x + Math.sin(vAng) * (L * 0.80);
     const midY = v.y + Math.cos(vAng) * (L * 0.80);
-    const dTip = Math.hypot(player.x - tipX, handY - tipY);
-    const dMid = Math.hypot(player.x - midX, handY - midY);
+    const prevHandY = pPrevY - player.h * 0.58;
+    const dTip = sweptPointDist(pPrevX, prevHandY, pMoveDx, pMoveDy, pMoveLen2, tipX, tipY);
+    const dMid = sweptPointDist(pPrevX, prevHandY, pMoveDx, pMoveDy, pMoveLen2, midX, midY);
     if (dTip < 46 || dMid < 38) {
       player.onVine = v;
       player.vineGrabLock = Boolean(keys.up);
@@ -5241,7 +5238,7 @@ function stepPhysics(dt, time) {
 
   // Check Golden Acorn Pickup (v1.1.3: swept segment check)
   if (activeLevel.acorn && !player.hasAcorn && dynamicObjects.acornMesh) {
-    if (pSweptDist(activeLevel.acorn.x, activeLevel.acorn.y, 24) < 52) {
+    if (sweptPointDist(pPrevX, pPrevY - 24, pMoveDx, pMoveDy, pMoveLen2, activeLevel.acorn.x, activeLevel.acorn.y) < 52) {
       player.hasAcorn = true; player.acornTime = levelTime; player.happyTimer = 1.3; triggerHaptic([16, 26, 22]);
       const ax = toWX(activeLevel.acorn.x), ay = toWY(activeLevel.acorn.y, activeLevel.height);
       spawnBurst(ax, ay + 0.25, 0xfbbf24, 14, 3.4, { additive: true, grav: 1.6, scale0: 1.1, scaleEnd: 0.05, life: 0.58 });
@@ -5815,7 +5812,7 @@ function stepPhysics(dt, time) {
   }
 
   if (deliveryHole && player.hasAcorn && !player.levelComplete) {
-    if (pSweptDist(deliveryHole.x, deliveryHole.y, 0) < 64) {
+    if (sweptPointDist(pPrevX, pPrevY, pMoveDx, pMoveDy, pMoveLen2, deliveryHole.x, deliveryHole.y) < 64) {
       triggerVictory();
     }
   }
@@ -8184,7 +8181,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.6',
+    version: '1.1.7',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
