@@ -4981,6 +4981,8 @@ function stepPhysics(dt, time) {
     }
     player.vy = 0;
     player.jumpCutAllowed = false;
+    // v1.1.3: Clear leftover vine/booster aero-glide timer on landing so next jump has crisp normal air control
+    player.vineLaunchTimer = 0;
   } else if (bestCeiling) {
     const p = bestCeiling;
     // v34 + v1.0.83: Upward ceiling corner-nudge with neighbor-wall clearance guard
@@ -5068,6 +5070,7 @@ function stepPhysics(dt, time) {
     player.vineGraceTimer = 0.32;
     player.vineLaunchTimer = 0;
     player.jumpBufferTimer = 0;
+    player.rollBufferTimer = 0;
     player.coyoteTimer = 0;
     player.wallCoyoteTimer = 0;
     player.wallCoyoteDir = 0;
@@ -5081,10 +5084,24 @@ function stepPhysics(dt, time) {
     spawnPopup(toWX(player.x), toWY(player.y, activeLevel.height) + 1.05, 'SAFE RESPAWN', 'combo');
   }
 
-  // v27: Check Meadow Lantern Checkpoints
+  // v1.1.3: Swept segment-to-point pickup helper so high-speed booster/roll launches never tunnel past coins, checkpoints, Acorn or Burrow
+  const pPrevX = (typeof player.prevX === 'number') ? player.prevX : player.x;
+  const pPrevY = (typeof player.prevY === 'number') ? player.prevY : player.y;
+  const pMoveDx = player.x - pPrevX;
+  const pMoveDy = player.y - pPrevY;
+  const pMoveLen2 = pMoveDx * pMoveDx + pMoveDy * pMoveDy;
+  const pSweptDist = (tx, ty, yOff) => {
+    const sy = pPrevY - yOff;
+    const t = pMoveLen2 > 1e-4
+      ? Math.max(0, Math.min(1, ((tx - pPrevX) * pMoveDx + (ty - sy) * pMoveDy) / pMoveLen2))
+      : 1;
+    return Math.hypot((pPrevX + pMoveDx * t) - tx, (sy + pMoveDy * t) - ty);
+  };
+
+  // v27 + v1.1.3: Check Meadow Lantern Checkpoints (swept)
   for (let ci = 0; ci < dynamicObjects.checkpoints.length; ci++) {
     const cp = dynamicObjects.checkpoints[ci];
-    if (!cp.lit && Math.hypot(player.x - cp.data.x, (player.y - 24) - (cp.data.y - 24)) < 58) {
+    if (!cp.lit && pSweptDist(cp.data.x, cp.data.y - 24, 24) < 58) {
       cp.lit = true;
       cp.swingVel = 4.2 * (player.vx >= 0 ? 1 : -1);
       cp.glassMat.color.set('#fef08a');
@@ -5109,7 +5126,7 @@ function stepPhysics(dt, time) {
     for (let ci = 0; ci < dynamicObjects.coins.length; ci++) {
       const coin = dynamicObjects.coins[ci];
       if (coin.collected) continue;
-      if (Math.hypot(player.x - coin.x, (player.y - 24) - coin.y) < _perks.coinRadius) {
+      if (pSweptDist(coin.x, coin.y, 24) < _perks.coinRadius) {
         coin.collected = true;
         anyCollected = true;
         _tmpObj3D.position.set(coin.wx, coin.wy, 0);
@@ -5197,9 +5214,9 @@ function stepPhysics(dt, time) {
     }
   }
 
-  // Check Golden Acorn Pickup
+  // Check Golden Acorn Pickup (v1.1.3: swept segment check)
   if (activeLevel.acorn && !player.hasAcorn && dynamicObjects.acornMesh) {
-    if (Math.hypot(player.x - activeLevel.acorn.x, (player.y - 24) - activeLevel.acorn.y) < 52) {
+    if (pSweptDist(activeLevel.acorn.x, activeLevel.acorn.y, 24) < 52) {
       player.hasAcorn = true; player.acornTime = levelTime; player.happyTimer = 1.3; triggerHaptic([16, 26, 22]);
       const ax = toWX(activeLevel.acorn.x), ay = toWY(activeLevel.acorn.y, activeLevel.height);
       spawnBurst(ax, ay + 0.25, 0xfbbf24, 14, 3.4, { additive: true, grav: 1.6, scale0: 1.1, scaleEnd: 0.05, life: 0.58 });
@@ -5771,7 +5788,7 @@ function stepPhysics(dt, time) {
   }
 
   if (deliveryHole && player.hasAcorn && !player.levelComplete) {
-    if (Math.hypot(player.x - deliveryHole.x, player.y - deliveryHole.y) < 64) {
+    if (pSweptDist(deliveryHole.x, deliveryHole.y, 0) < 64) {
       triggerVictory();
     }
   }
@@ -5853,7 +5870,11 @@ function performRoll() {
   ensureAudio();
   if (raceCountdown.active) { tryRocketStartBoost(); return; }
   tryRocketStartBoost();
-  if (player.onVine) return;
+  if (player.onVine) {
+    // v1.1.3: Buffer Roll-Dash tapped right before vine release for instant mid-air follow-through
+    player.rollBufferTimer = 0.14;
+    return;
+  }
   if (player.rollCooldown > 0 || player.rolling > 0) {
     player.rollBufferTimer = 0.14;
     return;
@@ -8110,7 +8131,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.2',
+    version: '1.1.3',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
