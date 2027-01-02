@@ -5248,6 +5248,12 @@ function stepPhysics(dt, time) {
       if (rv.rollCd > 0) rv.rollCd -= dt;
       if (rv.wallKickCd > 0) rv.wallKickCd -= dt;
       if (rv.boostCd > 0) rv.boostCd -= dt;
+      // v1.1.2: Rival coyote-time grace window (prevents unfair pit drops on fast roll-dash edges & crumble collapses)
+      if (rv.grounded) {
+        rv.coyoteTimer = 0.13;
+      } else if ((rv.coyoteTimer || 0) > 0) {
+        rv.coyoteTimer = Math.max(0, rv.coyoteTimer - dt);
+      }
       if (rv.rolling > 0) {
         rv.rolling = Math.max(0, rv.rolling - dt);
         rv.rollAngle += dt * 16.5;
@@ -5313,6 +5319,7 @@ function stepPhysics(dt, time) {
             rv.vx = br.vx * 0.94;
             rv.vy = br.vy * 0.94;
             rv.grounded = false;
+            rv.coyoteTimer = 0;
             rv.boostCd = 0.42;
             rv.rollCd = 0;
             bo.pop = 1.0;
@@ -5321,15 +5328,21 @@ function stepPhysics(dt, time) {
           }
         }
       }
-      // v58: Rival vine-vault awareness so rival swings smoothly across vine gaps
+      // v58 + v1.1.2: Rival vine-vault with aero arc preservation & physical vine pendulum recoil
       if (!rv.grounded && dynamicObjects.vineAnchor && rv.jumpCd <= 0) {
         const v = dynamicObjects.vineAnchor;
         const tipX = v.x + Math.sin(v.angle || 0) * Math.max(90, v.length);
         const tipY = v.y + Math.cos(v.angle || 0) * Math.max(90, v.length);
         if (Math.hypot(rv.x - tipX, (rv.y - 24) - tipY) < 58) {
-          rv.vx = (dir || rv.facing || 1) * 380;
+          const vDir = dir || rv.facing || 1;
+          rv.vx = vDir * 380;
           rv.vy = -440;
+          rv.coyoteTimer = 0;
+          rv.boostCd = Math.max(rv.boostCd || 0, 0.32);
           rv.jumpCd = 0.75;
+          if (!player.onVine) {
+            v.angVel = Math.max(-3.2, Math.min(3.2, (v.angVel || 0) + vDir * 1.45));
+          }
           spawnBurst(toWX(tipX), toWY(tipY, activeLevel.height), 0x86efac, 6, 2.2, { grav: 2.0, scale0: 0.55, scaleEnd: 0.05, life: 0.34 });
         }
       }
@@ -5456,7 +5469,8 @@ function stepPhysics(dt, time) {
           }
         }
 
-        if (rv.grounded && rv.jumpCd <= 0 && !(waitForFerry && rv.ferryWait < 0.65)) {
+        const rvCanJump = rv.grounded || (rv.coyoteTimer || 0) > 0;
+        if (rvCanJump && rv.jumpCd <= 0 && !(waitForFerry && rv.ferryWait < 0.65)) {
           const onShakingCrumble = !!(rv.ridingPlat && rv.ridingPlat.crumble && rv.ridingPlat.crumbleState === 'shaking');
           const onStickyChoc = !!(rv.ridingPlat && rv.ridingPlat.kind === 'chocolate' && groundFar && Math.abs(dxGoal) > 95);
           const needClimb = !flatSpringAhead && ((goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead);
@@ -5476,9 +5490,10 @@ function stepPhysics(dt, time) {
               spawnBurst(toWX(rv.x), toWY(rv.y, activeLevel.height) + 0.14, 0x38bdf8, 5, 2.4, { additive: true, grav: 1.8, scale0: 0.58, scaleEnd: 0.04, life: 0.28 });
             }
             rv.grounded = false;
+            rv.coyoteTimer = 0;
             rv.rolling = 0;
             rv.jumpCd = (boosterAhead || vineAhead) ? 0.44 : 0.38;
-          } else if (groundNear && groundFar && rv.rollCd <= 0 && rv.rolling <= 0 && Math.abs(dxGoal) > (finalSprint > 1 ? 110 : 150) && (pProg - rProg > -0.08)) {
+          } else if (rv.grounded && groundNear && groundFar && rv.rollCd <= 0 && rv.rolling <= 0 && Math.abs(dxGoal) > (finalSprint > 1 ? 110 : 150) && (pProg - rProg > -0.08)) {
             // Trigger authentic Roll-Dash speed burst on open straightaways!
             rv.rolling = 0.44;
             rv.rollCd = 3.1;
@@ -5661,7 +5676,18 @@ function stepPhysics(dt, time) {
         rv.lastY = rv.y;
         rv.bestY = rv.y;
       }
-      if (!rv.hasAcorn && acornPt && Math.hypot(rv.x - acornPt.x, (rv.y - 24) - acornPt.y) < 58) {
+      // v1.1.2: Swept segment-to-point Acorn & Burrow proximity so high-speed booster/roll leaps never tunnel past goals
+      const rvMoveDx = rv.x - prevRX;
+      const rvMoveDy = rv.y - prevRY;
+      const rvMoveLen2 = rvMoveDx * rvMoveDx + rvMoveDy * rvMoveDy;
+      const rvSweptDist = (tx, ty, yOff) => {
+        const sy = prevRY - yOff;
+        const t = rvMoveLen2 > 1e-4
+          ? Math.max(0, Math.min(1, ((tx - prevRX) * rvMoveDx + (ty - sy) * rvMoveDy) / rvMoveLen2))
+          : 1;
+        return Math.hypot((prevRX + rvMoveDx * t) - tx, (sy + rvMoveDy * t) - ty);
+      };
+      if (!rv.hasAcorn && acornPt && rvSweptDist(acornPt.x, acornPt.y, 24) < 58) {
         rv.hasAcorn = true;
         rv.acornTime = levelTime;
         rv.bestY = rv.y;
@@ -5685,7 +5711,7 @@ function stepPhysics(dt, time) {
           leadSec ? `${rv.label || 'RIVAL'} ACORN (+${leadSec}s LEAD!)` : `${rv.label || 'RIVAL'} GOT ACORN!`,
           'combo'
         );
-      } else if (rv.hasAcorn && holePt && Math.hypot(rv.x - holePt.x, rv.y - holePt.y) < 64) {
+      } else if (rv.hasAcorn && holePt && rvSweptDist(holePt.x, holePt.y, 0) < 64) {
         rv.finished = true;
         rv.finishTime = levelTime;
         rv.vx = 0;
@@ -8084,7 +8110,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.1',
+    version: '1.1.2',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
