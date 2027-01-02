@@ -6957,9 +6957,19 @@ function animate(now) {
       if (J.kneeL) J.kneeL.rotation.x = kneeL;
       if (J.kneeR) J.kneeR.rotation.x = kneeR;
 
-      // v1.0.80: Expressive 2.5D Eye Blink + Thrill Alertness (scales centered eyeL/eyeR pivots in place)
-      const exciteAlert = (player.exciteTimer > 0 && eyeOpenY > 0.7) ? 1.12 : 1.0;
-      const emoteEyeY = (player.emoteTimer > 0 && player.emoteType === 'sleep') ? Math.min(eyeOpenY, 0.28) : (eyeOpenY * exciteAlert);
+      // v1.0.80 + v1.1.8: Expressive 2.5D Eye Blink + Joyful Squint + Wow Wide-Eye + Thrill Alertness
+      const isSleepEmote = player.emoteTimer > 0 && player.emoteType === 'sleep';
+      const isJoySquint = (player.happyTimer > 0) || (player.emoteTimer > 0 && (player.emoteType === 'happy' || player.emoteType === 'cheer' || player.emoteType === 'love'));
+      const isWowEye = player.emoteTimer > 0 && player.emoteType === 'wow';
+      let emoteEyeY = eyeOpenY;
+      if (isSleepEmote) {
+        emoteEyeY = Math.min(eyeOpenY, 0.28);
+      } else if (isJoySquint) {
+        emoteEyeY = Math.min(eyeOpenY, 0.68);
+      } else if (eyeOpenY > 0.7) {
+        if (isWowEye) emoteEyeY = eyeOpenY * 1.16;
+        else if (player.exciteTimer > 0) emoteEyeY = eyeOpenY * 1.12;
+      }
       if (J.eyeL) J.eyeL.scale.set(1, emoteEyeY, 1);
       if (J.eyeR) J.eyeR.scale.set(1, emoteEyeY, 1);
 
@@ -7557,8 +7567,9 @@ function animate(now) {
           if (rj.elbowL) rj.elbowL.rotation.x = -1.18;
           if (rj.elbowR) rj.elbowR.rotation.x = -1.18;
         } else if (rv.hasAcorn) {
-          if (rj.shoulderL) { rj.shoulderL.rotation.x = -1.04; rj.shoulderL.rotation.z = -0.32; }
-          if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.04; rj.shoulderR.rotation.z = 0.32; }
+          const rvCarryBob = Math.sin(rv.runPhase * 2) * 0.05 * spdNorm;
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = -1.04 + rvCarryBob; rj.shoulderL.rotation.z = -0.32; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.04 + rvCarryBob; rj.shoulderR.rotation.z = 0.32; }
           if (rj.elbowL) rj.elbowL.rotation.x = -1.12;
           if (rj.elbowR) rj.elbowR.rotation.x = -1.12;
         } else if (rvBoostFlight) {
@@ -7588,6 +7599,7 @@ function animate(now) {
         if (rv.acornMesh && rv.hasAcorn) {
           if (!rv.acornMesh.userData.baseCarryScale) rv.acornMesh.userData.baseCarryScale = rv.acornMesh.scale.x || 1.0;
           rv.acornMesh.scale.setScalar(rv.acornMesh.userData.baseCarryScale * (rv.rolling > 0 ? 0.52 : 1.0));
+          rv.acornMesh.rotation.y = t * 1.4;
           rv._acornSparkleT = (rv._acornSparkleT || 0) - dt;
           if (rv._acornSparkleT <= 0 && (Math.abs(rv.vx) > 140 || !rv.grounded)) {
             rv._acornSparkleT = 0.28;
@@ -7679,6 +7691,16 @@ function animate(now) {
             const cSc = (0.65 + Math.sin(p * Math.PI) * 0.45) * (1.0 + bProx * 0.14 + bo.pop * 0.25);
             bo.chevrons[ci].scale.setScalar(cSc);
           }
+        }
+        // v1.1.8: Proximity cyan-cobalt wind-jet intake shimmer when a racer closes within 2.7u
+        if (bProx > 0.35 && Math.random() < dt * (2.5 + bProx * 5.0)) {
+          const angI = Math.random() * Math.PI * 2;
+          spawnBurst(
+            bo.wx + Math.cos(angI) * 0.46,
+            hoverY + Math.sin(angI) * 0.46,
+            Math.random() < 0.65 ? 0x38bdf8 : 0xe0f2fe,
+            1, 1.05, { additive: true, grav: -0.4, scale0: 0.42, scaleEnd: 0.04, life: 0.30 }
+          );
         }
       }
     }
@@ -8181,7 +8203,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.7',
+    version: '1.1.8',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
