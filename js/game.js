@@ -6789,9 +6789,21 @@ function animate(now) {
           spawnBurst(a.position.x, a.position.y + 0.05, 0xfde047, 1, 0.85, { additive: true, grav: -0.6, scale0: 0.42, scaleEnd: 0.04, life: 0.34 });
         }
       } else if (activeLevel.acorn) {
-        if (a.userData.baseCarryScale) a.scale.setScalar(a.userData.baseCarryScale);
-        a.position.set(toWX(activeLevel.acorn.x), toWY(activeLevel.acorn.y, activeLevel.height) + 0.25 + Math.sin(t * 3.2) * 0.14, 0);
-        a.rotation.set(0, t * 1.8, 0);
+        // v1.0.96: Golden Acorn proximity anticipation beacon (elevates, spins faster, pulses & sparkles within 5.0u)
+        const acWx = toWX(activeLevel.acorn.x);
+        const acWy = toWY(activeLevel.acorn.y, activeLevel.height);
+        const rvAc = dynamicObjects.rival;
+        const dAcP = Math.hypot(targetX - acWx, targetY - acWy);
+        const dAcR = (rvAc && !rvAc.hasAcorn) ? Math.hypot(toWX(rvAc.x) - acWx, toWY(rvAc.y, activeLevel.height) - acWy) : 9999;
+        const acornProx = Math.max(0, Math.min(1, 1.0 - Math.min(dAcP, dAcR) / 5.0));
+        a.userData.acornProx = acornProx;
+        const baseAcSc = a.userData.baseCarryScale || 1.0;
+        a.scale.setScalar(baseAcSc * (1.0 + acornProx * 0.10 + Math.sin(t * 7.5) * 0.04 * acornProx));
+        a.position.set(acWx, acWy + 0.25 + acornProx * 0.12 + Math.sin(t * (3.2 + acornProx * 2.2)) * 0.14, 0);
+        a.rotation.set(0, t * (1.8 + acornProx * 2.8), Math.sin(t * 4.2) * 0.08 * acornProx);
+        if (acornProx > 0.2 && Math.random() < dt * (3.5 + acornProx * 7.5)) {
+          spawnBurst(acWx + (Math.random() - 0.5) * 0.45, acWy + 0.35 + Math.random() * 0.35, 0xfde047, 1, 0.9, { additive: true, grav: -0.7, scale0: 0.42, scaleEnd: 0.04, life: 0.38 });
+        }
       }
     }
 
@@ -6996,7 +7008,7 @@ function animate(now) {
         dynamicObjects.acornMesh.position.y + 0.55,
         1.1
       );
-      dynamicObjects.acornLight.intensity = 1.2 + Math.sin(t * 4.5) * 0.25;
+      dynamicObjects.acornLight.intensity = 1.2 + Math.sin(t * 4.5) * 0.25 + (!player.hasAcorn ? (dynamicObjects.acornMesh.userData.acornProx || 0) * 1.15 : 0);
     }
     if (dynamicObjects.burrowLight) {
       // v1.0.76: Energized golden-warm finish beacon when carrying the Golden Acorn home (Leg 2)
@@ -7233,17 +7245,20 @@ function animate(now) {
       const rj = rv.joints;
       if (rj) {
         const rvCelebrate = Boolean(rv.finished);
+        // v1.0.96: Rival 15-joint Fast-Fall Dive Tuck & Wall-Kick Flair articulation
+        const rvFastFallW = (!rvCelebrate && !rvCountdownCrouch && rv.rolling <= 0 && rv.fastFalling) ? 1.0 : 0.0;
+        const rvWallKickPose = (!rvCelebrate && !rvCountdownCrouch && rv.rolling <= 0 && rv.wallKickCd > 0.16) ? 1.0 : 0.0;
         const stride = (rvCountdownCrouch || rvCelebrate) ? 0 : (rv.grounded ? Math.sin(rv.runPhase) * 0.72 * spdNorm : 0.45);
         if (rj.spine) {
-          rj.spine.rotation.x = rvCountdownCrouch ? 0.22 : (rvCelebrate ? Math.sin(t * 7.5) * 0.06 : spdNorm * 0.16);
+          rj.spine.rotation.x = rvCountdownCrouch ? 0.22 : (rvCelebrate ? Math.sin(t * 7.5) * 0.06 : (rvFastFallW ? 0.34 : (rvWallKickPose ? -0.14 : spdNorm * 0.16)));
         }
         if (rj.head) {
-          rj.head.rotation.x = rvCountdownCrouch ? -0.18 : (rvCelebrate ? -0.12 + Math.sin(t * 9.0) * 0.10 : (rv.grounded ? -spdNorm * 0.08 : Math.max(-0.22, Math.min(0.18, rv.vy * 0.00035))));
+          rj.head.rotation.x = rvCountdownCrouch ? -0.18 : (rvCelebrate ? -0.12 + Math.sin(t * 9.0) * 0.10 : (rvFastFallW ? 0.24 : (rv.grounded ? -spdNorm * 0.08 : Math.max(-0.22, Math.min(0.18, rv.vy * 0.00035)))));
         }
-        if (rj.hipL) rj.hipL.rotation.x = rvCountdownCrouch ? -0.42 : (rvCelebrate ? Math.sin(t * 8.0) * 0.16 : stride);
-        if (rj.hipR) rj.hipR.rotation.x = rvCountdownCrouch ? 0.28 : (rvCelebrate ? -Math.sin(t * 8.0) * 0.16 : -stride);
-        if (rj.kneeL) rj.kneeL.rotation.x = rvCountdownCrouch ? 0.52 : Math.max(0, -stride * 0.85);
-        if (rj.kneeR) rj.kneeR.rotation.x = rvCountdownCrouch ? 0.45 : Math.max(0, stride * 0.85);
+        if (rj.hipL) rj.hipL.rotation.x = rvCountdownCrouch ? -0.42 : (rvCelebrate ? Math.sin(t * 8.0) * 0.16 : (rvFastFallW ? -0.38 : (rvWallKickPose ? -0.78 : stride)));
+        if (rj.hipR) rj.hipR.rotation.x = rvCountdownCrouch ? 0.28 : (rvCelebrate ? -Math.sin(t * 8.0) * 0.16 : (rvFastFallW ? -0.38 : (rvWallKickPose ? 0.56 : -stride)));
+        if (rj.kneeL) rj.kneeL.rotation.x = rvCountdownCrouch ? 0.52 : (rvFastFallW ? 0.62 : (rvWallKickPose ? 0.92 : Math.max(0, -stride * 0.85)));
+        if (rj.kneeR) rj.kneeR.rotation.x = rvCountdownCrouch ? 0.45 : (rvFastFallW ? 0.62 : (rvWallKickPose ? 0.28 : Math.max(0, stride * 0.85)));
         const rvBoostFlight = !rvCelebrate && !rvCountdownCrouch && rv.rolling <= 0 && rv.boostCd > 0.12;
         if (rvCelebrate) {
           const cheer = Math.sin(t * 10.0) * 0.28;
@@ -7268,6 +7283,18 @@ function animate(now) {
           if (rj.shoulderR) { rj.shoulderR.rotation.x = -1.96; rj.shoulderR.rotation.z = -0.16; }
           if (rj.elbowL) rj.elbowL.rotation.x = -0.36;
           if (rj.elbowR) rj.elbowR.rotation.x = -0.24;
+        } else if (rvFastFallW) {
+          // v1.0.96: Aerodynamic fast-fall dive arm sweep
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = 0.48; rj.shoulderL.rotation.z = 0.22; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = 0.48; rj.shoulderR.rotation.z = -0.22; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -0.28;
+          if (rj.elbowR) rj.elbowR.rotation.x = -0.28;
+        } else if (rvWallKickPose) {
+          // v1.0.96: Expressive wall-kick balance arms
+          if (rj.shoulderL) { rj.shoulderL.rotation.x = -1.48; rj.shoulderL.rotation.z = 0.34; }
+          if (rj.shoulderR) { rj.shoulderR.rotation.x = 0.42; rj.shoulderR.rotation.z = -0.24; }
+          if (rj.elbowL) rj.elbowL.rotation.x = -0.45;
+          if (rj.elbowR) rj.elbowR.rotation.x = -0.45;
         } else {
           if (rj.shoulderL) { rj.shoulderL.rotation.x = -stride * 0.85; rj.shoulderL.rotation.z = 0.12; }
           if (rj.shoulderR) { rj.shoulderR.rotation.x = stride * 0.85; rj.shoulderR.rotation.z = -0.12; }
@@ -7283,11 +7310,11 @@ function animate(now) {
             spawnBurst(toWX(rv.x), toWY(rv.y - 24, activeLevel.height) + 0.12, 0xfde047, 1, 0.78, { additive: true, grav: -0.5, scale0: 0.38, scaleEnd: 0.04, life: 0.30 });
           }
         }
-        const earBounce = rvCountdownCrouch ? -0.26 : (rvBoostFlight ? -0.46 : (rvCelebrate ? Math.abs(Math.sin(t * 9.0)) * 0.18 : (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005)))));
+        const earBounce = rvCountdownCrouch ? -0.26 : ((rvBoostFlight || rvFastFallW) ? -0.44 : (rvCelebrate ? Math.abs(Math.sin(t * 9.0)) * 0.18 : (rv.grounded ? Math.sin(rv.runPhase * 2) * 0.12 * spdNorm : Math.max(-0.28, Math.min(0.28, rv.vy * 0.0005)))));
         if (rj.earL) rj.earL.rotation.x = -0.10 + earBounce;
-        if (rj.earR) rj.earR.rotation.x = -0.10 + ((rvCountdownCrouch || rvBoostFlight) ? earBounce : -earBounce * 0.8);
-        if (rj.tail) rj.tail.rotation.y = rvBoostFlight ? (Math.sin(t * 16.0) * 0.08) : (Math.sin(t * (4.5 + (rvCelebrate ? 6.5 : spdNorm * 6))) * (rvCelebrate ? 0.45 : 0.32));
-        const rvTurbo = (rv.boostCd > 0 || rv.rolling > 0) ? 1.0 : 0.0;
+        if (rj.earR) rj.earR.rotation.x = -0.10 + ((rvCountdownCrouch || rvBoostFlight || rvFastFallW) ? earBounce : -earBounce * 0.8);
+        if (rj.tail) rj.tail.rotation.y = (rvBoostFlight || rvFastFallW) ? (Math.sin(t * 16.0) * 0.08) : (Math.sin(t * (4.5 + (rvCelebrate ? 6.5 : spdNorm * 6))) * (rvCelebrate ? 0.45 : 0.32));
+        const rvTurbo = (rv.boostCd > 0 || rv.rolling > 0 || rvFastFallW) ? 1.0 : 0.0;
         const rvRibBase = -0.15 - spdNorm * 0.55 - rvTurbo * 0.38;
         const rvRibFreq = 14 + rvTurbo * 10;
         const rvRibAmp = 0.18 + rvTurbo * 0.09;
@@ -7857,7 +7884,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.95',
+    version: '1.0.96',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
