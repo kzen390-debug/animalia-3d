@@ -1335,6 +1335,7 @@ const SHARED_GEOS = new Set([sharedPebbleGeo, sharedCliffRockGeo, sharedFlowerGe
 
 let dustIM = null, fxIM = null;
 let dustPool = [], fxPool = [];
+let dustActiveCount = 0, fxActiveCount = 0;
 let dustCursor = 0, fxCursor = 0;
 
 function makePoolArray(count) {
@@ -1395,6 +1396,8 @@ function initParticlePool() {
 
   dustPool = makePoolArray(DUST_POOL_SIZE);
   fxPool   = makePoolArray(FX_POOL_SIZE);
+  dustActiveCount = 0;
+  fxActiveCount = 0;
   dustCursor = 0;
   fxCursor = 0;
 
@@ -1438,6 +1441,10 @@ function spawnBurst(wx, wy, colorHex, count = 8, speed = 2.6, opts) {
 
     const p = pool[idx];
     const ang = (Math.PI * 2 * i) / Math.max(1, count) + (Math.random() - 0.5) * 0.4;
+    if (!p.active) {
+      if (isAdditive) fxActiveCount++;
+      else dustActiveCount++;
+    }
     p.active = true;
     p.kind = isRing ? 1 : 0;
     p.x = wx + (Math.random() - 0.5) * (isRing ? 0.12 : 0.28);
@@ -1459,43 +1466,46 @@ function spawnBurst(wx, wy, colorHex, count = 8, speed = 2.6, opts) {
   if (im.instanceColor) im.instanceColor.needsUpdate = true;
 }
 
-function updateParticlePools(dt) {
-  const stepOne = (im, pool) => {
-    if (!im) return;
-    let dirty = false;
-    for (let i = 0; i < pool.length; i++) {
-      const p = pool[i];
-      if (!p.active) continue;
-      dirty = true;
-      p.life -= dt;
-      if (p.life <= 0) {
-        p.active = false;
-        hideParticleInstance(im, i);
-        continue;
-      }
-      const damp = Math.exp(-p.drag * dt);
-      p.vx *= damp;
-      p.vz *= damp;
-      p.vy -= p.grav * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.rot += p.vRot * dt;
-
-      const tNorm = 1.0 - (p.life / p.maxLife);
-      const sc = p.scale0 + (p.scaleEnd - p.scale0) * tNorm;
-      _pDummyPos.set(p.x, p.y, p.z);
-      _pDummyEul.set(0, 0, p.rot);
-      _pDummyQuat.setFromEuler(_pDummyEul);
-      if (p.kind === 1) _pDummyScl.set(sc * 1.45, sc * 0.45, 1);
-      else _pDummyScl.set(sc, sc, 1);
-      _pDummyMat.compose(_pDummyPos, _pDummyQuat, _pDummyScl);
-      im.setMatrixAt(i, _pDummyMat);
+function stepParticlePool(im, pool, dt, isAdditive) {
+  if (!im) return;
+  let dirty = false;
+  for (let i = 0; i < pool.length; i++) {
+    const p = pool[i];
+    if (!p.active) continue;
+    dirty = true;
+    p.life -= dt;
+    if (p.life <= 0) {
+      p.active = false;
+      if (isAdditive) { if (fxActiveCount > 0) fxActiveCount--; }
+      else { if (dustActiveCount > 0) dustActiveCount--; }
+      hideParticleInstance(im, i);
+      continue;
     }
-    if (dirty) im.instanceMatrix.needsUpdate = true;
-  };
-  stepOne(dustIM, dustPool);
-  stepOne(fxIM, fxPool);
+    const damp = Math.exp(-p.drag * dt);
+    p.vx *= damp;
+    p.vz *= damp;
+    p.vy -= p.grav * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+    p.rot += p.vRot * dt;
+
+    const tNorm = 1.0 - (p.life / p.maxLife);
+    const sc = p.scale0 + (p.scaleEnd - p.scale0) * tNorm;
+    _pDummyPos.set(p.x, p.y, p.z);
+    _pDummyEul.set(0, 0, p.rot);
+    _pDummyQuat.setFromEuler(_pDummyEul);
+    if (p.kind === 1) _pDummyScl.set(sc * 1.45, sc * 0.45, 1);
+    else _pDummyScl.set(sc, sc, 1);
+    _pDummyMat.compose(_pDummyPos, _pDummyQuat, _pDummyScl);
+    im.setMatrixAt(i, _pDummyMat);
+  }
+  if (dirty) im.instanceMatrix.needsUpdate = true;
+}
+
+function updateParticlePools(dt) {
+  if (dustActiveCount > 0) stepParticlePool(dustIM, dustPool, dt, false);
+  if (fxActiveCount > 0) stepParticlePool(fxIM, fxPool, dt, true);
 }
 
 const keys = { left: false, right: false, up: false, down: false, shift: false };
@@ -3240,6 +3250,8 @@ function clearWorld() {
   fxIM = null;
   dustPool = [];
   fxPool = [];
+  dustActiveCount = 0;
+  fxActiveCount = 0;
   clearPopups();
 }
 
@@ -4579,7 +4591,11 @@ function stepPhysics(dt, time) {
       player.vx = Math.max(-effMaxL, player.vx - baseAccel * (reversing ? turnBoost : 1.0) * dt);
     }
     player.facing = -1;
-    if (player.grounded) player.walkLeftSec += dt;
+    if (player.grounded) {
+      const wasL = player.walkLeftSec >= 0.8;
+      player.walkLeftSec += dt;
+      if (!wasL && player.walkLeftSec >= 0.8) questDirty = true;
+    }
   } else if (keys.right) {
     const reversing = player.vx < -20;
     if (reversing && player.grounded && !isIce && player.vx < -180) {
@@ -4600,7 +4616,11 @@ function stepPhysics(dt, time) {
       player.vx = Math.min(effMaxR, player.vx + baseAccel * (reversing ? turnBoost : 1.0) * dt);
     }
     player.facing = 1;
-    if (player.grounded) player.walkRightSec += dt;
+    if (player.grounded) {
+      const wasR = player.walkRightSec >= 0.8;
+      player.walkRightSec += dt;
+      if (!wasR && player.walkRightSec >= 0.8) questDirty = true;
+    }
   } else {
     const drag = isIce
       ? Math.pow(0.28, dt)
@@ -7740,7 +7760,7 @@ function animate(now) {
         const tEl = HUD_DOM.get('timer-num');
         if (tEl) tEl.textContent = tStr;
       }
-      if (questDirty || player.walkLeftSec > 0 || player.walkRightSec > 0) {
+      if (questDirty) {
         questDirty = false;
         updateQuestUI();
       }
@@ -8157,7 +8177,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.4',
+    version: '1.1.5',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
