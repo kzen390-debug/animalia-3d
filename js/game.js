@@ -4299,6 +4299,12 @@ function stepPhysics(dt, time) {
           p.crumbleState = 'collapsed';
           p.collapsed = true;
           p.crumbleTimer = 2.8;
+          // v1.0.99: Grant full coyote-time grace leap if the bridge collapses right under the player
+          if (player.grounded && player.onPlatform === p) {
+            player.grounded = false;
+            player.onPlatform = null;
+            player.coyoteTimer = Math.max(player.coyoteTimer || 0, PHYS.coyoteTime);
+          }
           cp.mesh.visible = false;
           cp.mesh.rotation.z = 0;
           spawnBurst(cp.baseWX, cp.baseWY, 0xd6b082, 8, 2.5, { grav: 5.2, scale0: 0.85, scaleEnd: 0.05, life: 0.45 });
@@ -4557,7 +4563,8 @@ function stepPhysics(dt, time) {
       }
     }
   }
-  player.vy = Math.min(PHYS.maxFallSpeed, player.vy + grav * dt);
+  const fallCap = isFastFalling ? PHYS.maxFallSpeed * 1.24 : PHYS.maxFallSpeed;
+  player.vy = Math.min(fallCap, player.vy + grav * dt);
   // v54: Hold-longer-to-jump-higher continuous boost + live Jump Power Bar tracking
   if (keys.up && !player.grounded && !player.onVine && player.jumpCutAllowed && player.vy < 0 && player.jumpHoldTime < player.jumpHoldMax) {
     player.jumpHoldTime = Math.min(player.jumpHoldMax, player.jumpHoldTime + dt);
@@ -5716,6 +5723,7 @@ function performRoll() {
   // v67: Honor held Left/Right thumb direction immediately & scale initial roll impulse with hero + shop speedMul
   const rollInputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   if (rollInputDir !== 0) player.facing = rollInputDir;
+  else if (!player.grounded && player.wallDir !== 0) player.facing = -player.wallDir; // v1.0.99: Wall-pushback air-roll
   const heroSpec = getActiveHeroSpec();
   const rSpeedMul = (heroSpec.speedMul || 1) * (getShopPerks().speedMul || 1);
   player.rollBufferTimer = 0;
@@ -7942,7 +7950,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.98',
+    version: '1.0.99',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
