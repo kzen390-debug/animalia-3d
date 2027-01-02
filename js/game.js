@@ -560,7 +560,9 @@ if (typeof renderer !== 'undefined' && renderer && renderer.domElement) {
   renderer.domElement.addEventListener('webglcontextrestored', () => {
     webglContextLost = false;
     if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
-    if (typeof resize === 'function') resize();
+    if (typeof lastTime !== 'undefined') lastTime = performance.now();
+    if (typeof physicsAcc !== 'undefined') physicsAcc = 0;
+    if (typeof handleResize === 'function') handleResize();
     if (typeof applyNodeGraphParams === 'function') applyNodeGraphParams();
   }, false);
 }
@@ -6225,6 +6227,12 @@ window.addEventListener('keyup', (e) => {
 function handleResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
+  if (w < 2 || h < 2) return; // v1.0.97: Guard transient 0x0 WebView resizes from NaN aspect
+  const maxDpr = Math.min(window.devicePixelRatio || 1, isMobileViewport() ? 1.15 : 1.75);
+  if (typeof _perf !== 'undefined' && _perf) {
+    _perf.curDpr = Math.max(0.75, Math.min(_perf.curDpr || maxDpr, maxDpr));
+    renderer.setPixelRatio(_perf.curDpr);
+  }
   renderer.setSize(w, h, false);
   gameCamera.aspect = w / h;
   gameCamera.updateProjectionMatrix();
@@ -6232,6 +6240,7 @@ function handleResize() {
   studioCamera.updateProjectionMatrix();
 }
 window.addEventListener('resize', handleResize);
+window.addEventListener('orientationchange', () => { setTimeout(handleResize, 120); });
 
 // =========================================================================
 // 11. MAIN ANIMATION LOOP
@@ -6268,8 +6277,9 @@ function stepAdaptiveDpr(rawDtMs) {
 
 function animate(now) {
   requestAnimationFrame(animate);
-  if (document.hidden) {
+  if (document.hidden || webglContextLost) {
     lastTime = now;
+    physicsAcc = 0;
     return;
   }
   const rawDtMs = Math.max(0.1, now - lastTime);
@@ -6293,6 +6303,7 @@ function animate(now) {
         physicsAcc -= FIXED_DT;
         steps++;
       }
+      if (physicsAcc > FIXED_DT * 6) physicsAcc = 0; // v1.0.97: Drop excess lag debt after slow frames
       if (steps === 6) physicsAcc = 0;
     } else {
       physicsAcc = 0;
@@ -7884,7 +7895,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.96',
+    version: '1.0.97',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
