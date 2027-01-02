@@ -4353,7 +4353,8 @@ function stepPhysics(dt, time) {
     player.vx = Math.cos(player.vineAngle) * player.vineVel * L;
     player.vy = -Math.sin(player.vineAngle) * player.vineVel * L;
     if (dynamicObjects.vineMesh) dynamicObjects.vineMesh.rotation.z = player.vineAngle;
-    if (keys.up && !player.vineGrabLock) {
+    if ((keys.up || player.jumpBufferTimer > 0) && !player.vineGrabLock) {
+      player.jumpBufferTimer = 0;
       const tangVx = Math.cos(player.vineAngle) * player.vineVel * L;
       const tangVy = -Math.sin(player.vineAngle) * player.vineVel * L;
       const jumpKickY = -270 * jumpMul;
@@ -4651,11 +4652,11 @@ function stepPhysics(dt, time) {
     }
   }
 
+  if (player.grounded || player.onVine) player.updraftCrestCd = 0;
   if (player.boostTrailTimer > 0) {
     player.boostTrailTimer = Math.max(0, player.boostTrailTimer - dt);
     if (player.grounded || player.onVine) {
       player.boostTrailTimer = 0;
-    player.updraftCrestCd = 0;
     } else if (Math.random() < dt * 26) {
       const col = Math.random() < 0.55 ? 0xfde047 : 0x38bdf8;
       spawnBurst(
@@ -4681,6 +4682,26 @@ function stepPhysics(dt, time) {
       const overlapL = (player.x + bodyHalfW) - p.x;
       const overlapR = (p.x + p.w) - (player.x - bodyHalfW);
       if (overlapL > 0 && overlapR > 0) {
+        // v1.0.95: Toe-clip ledge step-up forgiveness when barely grazing top 10px of a ledge face
+        const ledgeMantleTol = PHYS.ledgeSnapPx + 10;
+        if (!player.grounded && player.vy >= -90 && player.vy <= 260 && player.y <= p.y + ledgeMantleTol) {
+          let mantleClear = true;
+          for (let mi = 0; mi < allPlatforms.length; mi++) {
+            const mp = allPlatforms[mi];
+            if (mp === p || mp.collapsed) continue;
+            if (player.x + bodyHalfW > mp.x && player.x - bodyHalfW < mp.x + mp.w && p.y > mp.y + 4 && p.y - player.h < mp.y + mp.h - 4) {
+              mantleClear = false;
+              break;
+            }
+          }
+          if (mantleClear) {
+            player.y = p.y;
+            player.vy = Math.min(player.vy, -65);
+            triggerSquash(1.08, 0.7);
+            spawnBurst(toWX(player.x), toWY(p.y, activeLevel.height) + 0.05, 0xe7d8c0, 4, 1.5, { grav: 3.6, scale0: 0.52, scaleEnd: 0.05, life: 0.28 });
+            continue;
+          }
+        }
         const relVx = player.vx - ((p.dx || 0) / dt);
         const hitRightWall = (relVx > 0 || (relVx === 0 && overlapL <= overlapR));
         const hitWallSign = hitRightWall ? 1 : -1;
@@ -7836,7 +7857,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.94',
+    version: '1.0.95',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
