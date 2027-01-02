@@ -6979,11 +6979,12 @@ function animate(now) {
       }
     }
 
-    // v23: Update height-aware ground contact shadow directly beneath the hamster
+    // v23 + v1.1.0: Height-aware ground contact shadow over cachedPlatforms (includes Shaman bridges, skips collapsed crumble bridges)
     if (dynamicObjects.heroShadow && activeLevel) {
       let bestGroundY = -9999;
-      for (const p of activeLevel.platforms) {
-        if (p.solid === false) continue;
+      for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+        const p = cachedPlatforms[pi];
+        if (p.collapsed || p.solid === false) continue;
         if (player.x >= p.x - 10 && player.x <= p.x + p.w + 10) {
           if (p.y >= player.y - 14 && p.y < 99999) {
             const wy = toWY(p.y, activeLevel.height);
@@ -7139,27 +7140,48 @@ function animate(now) {
     }
     if (dynamicObjects.fgReedsIM && dynamicObjects.fgReeds.length > 0) {
       const rIM = dynamicObjects.fgReedsIM;
+      const pSpdWake = Math.min(1, Math.abs(player.vx) / 300);
+      const rvRd = dynamicObjects.rival;
+      const rWxRd = rvRd ? toWX(rvRd.x) : 9999;
+      const rWyRd = rvRd ? toWY(rvRd.y, activeLevel.height) : 9999;
+      const rSpdWake = rvRd ? Math.min(1, Math.abs(rvRd.vx) / 300) : 0;
       for (let i = 0; i < dynamicObjects.fgReeds.length; i++) {
         const rd = dynamicObjects.fgReeds[i];
         const sway = Math.sin(t * 1.65 + rd.phase) * rd.amp + Math.sin(t * 3.1 + rd.phase * 1.4) * (rd.amp * 0.3);
+        // v1.1.0: Racer slipstream wake bend on foreground meadow reeds (zero allocations)
+        let wakeBend = 0;
+        const dxPR = rd.x - targetX;
+        if (pSpdWake > 0.15 && Math.abs(dxPR) < 1.85 && Math.abs(rd.y - targetY) < 2.0) {
+          wakeBend -= Math.sign(player.vx || player.facing) * (1.0 - Math.abs(dxPR) / 1.85) * pSpdWake * 0.38;
+        }
+        if (rSpdWake > 0.15 && Math.abs(rd.x - rWxRd) < 1.85 && Math.abs(rd.y - rWyRd) < 2.0) {
+          wakeBend -= Math.sign(rvRd.vx || rvRd.facing || 1) * (1.0 - Math.abs(rd.x - rWxRd) / 1.85) * rSpdWake * 0.32;
+        }
+        rd._wake = (rd._wake || 0) + (wakeBend - (rd._wake || 0)) * Math.min(1, dt * 11);
         _tmpObj3D.position.set(rd.x, rd.y, rd.z);
-        _tmpObj3D.rotation.set(rd.rx, rd.ry, rd.rz + sway);
+        _tmpObj3D.rotation.set(rd.rx, rd.ry, rd.rz + sway + rd._wake);
         _tmpObj3D.scale.set(rd.sx, rd.sy, 1);
         _tmpObj3D.updateMatrix();
         rIM.setMatrixAt(i, _tmpObj3D.matrix);
       }
       rIM.instanceMatrix.needsUpdate = true;
     }
-    // v54: Animate swirling air-stream wind gusts (no solid cylinder!)
+    // v54 + v1.1.0: Animate swirling air-stream wind gusts with active racer-lift surge flare
     if (dynamicObjects.updraftStreamsIM && dynamicObjects.updrafts.length > 0) {
       const sIM = dynamicObjects.updraftStreamsIM;
+      const rvU = dynamicObjects.rival;
       for (let ui = 0; ui < dynamicObjects.updrafts.length; ui++) {
         const uo = dynamicObjects.updrafts[ui];
+        const ud = uo.data;
+        const pInU = player.x >= ud.x - 8 && player.x <= ud.x + ud.w + 8 && player.y <= ud.y + 24 && player.y >= ud.y - ud.h;
+        const rInU = !!(rvU && rvU.x >= ud.x - 8 && rvU.x <= ud.x + ud.w + 8 && rvU.y <= ud.y + 24 && rvU.y >= ud.y - ud.h);
+        uo._surge = (uo._surge || 0) + ((pInU || rInU ? 1.0 : 0.0) - (uo._surge || 0)) * Math.min(1, dt * 8);
+        const updraftSurge = uo._surge;
         const spCount = uo.streamsPer || 10;
         for (let si = 0; si < spCount; si++) {
-          const frac = (t * (0.92 + (si % 3) * 0.16) + si / spCount) % 1.0;
-          const swirlAng = (si / spCount) * Math.PI * 2 + t * 2.4 + frac * 3.8;
-          const rad = uo.uwW * (0.14 + (si % 3) * 0.13) * (0.85 + Math.sin(frac * Math.PI) * 0.30);
+          const frac = (t * (0.92 + updraftSurge * 0.55 + (si % 3) * 0.16) + si / spCount) % 1.0;
+          const swirlAng = (si / spCount) * Math.PI * 2 + t * (2.4 + updraftSurge * 1.6) + frac * 3.8;
+          const rad = uo.uwW * (0.14 + (si % 3) * 0.13) * (0.85 + Math.sin(frac * Math.PI) * 0.30) * (1.0 + updraftSurge * 0.16);
           const fadeSc = Math.sin(frac * Math.PI);
           _tmpObj3D.position.set(
             uo.uwx + Math.cos(swirlAng) * rad,
@@ -7167,7 +7189,7 @@ function animate(now) {
             Math.sin(swirlAng) * rad * 0.55
           );
           _tmpObj3D.rotation.set(0, swirlAng + Math.PI * 0.5, Math.sin(t * 4 + si) * 0.12);
-          _tmpObj3D.scale.set(0.75 + fadeSc * 0.55, 0.55 + fadeSc * 0.95, 1);
+          _tmpObj3D.scale.set((0.75 + fadeSc * 0.55) * (1.0 + updraftSurge * 0.18), (0.55 + fadeSc * 0.95) * (1.0 + updraftSurge * 0.18), 1);
           _tmpObj3D.updateMatrix();
           sIM.setMatrixAt(ui * spCount + si, _tmpObj3D.matrix);
         }
@@ -7950,7 +7972,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.0.99',
+    version: '1.1.0',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
