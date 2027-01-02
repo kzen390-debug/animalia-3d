@@ -1539,6 +1539,27 @@ function findSafeRespawnPoint(prefX, prefY) {
   return best || { x: activeLevel.spawn.x, y: activeLevel.spawn.y };
 }
 
+// v1.1.9: Hoisted zero-allocation 15-joint animation helpers (removes 180-360 closure allocs/sec in animate())
+function stepJointSpring(A, cdt, key, target, omega) {
+  const cur = A.s[key] || 0;
+  const vel = A.v[key] || 0;
+  const f = 1 + 2 * cdt * omega;
+  const hoo = cdt * omega * omega;
+  const hhoo = cdt * hoo;
+  const detInv = 1 / (f + hhoo);
+  const nextCur = (f * cur + cdt * vel + hhoo * target) * detInv;
+  A.s[key] = nextCur;
+  A.v[key] = (vel + hoo * (target - cur)) * detInv;
+  return nextCur;
+}
+function gaitCurve(p) {
+  return Math.sin(p) + 0.16 * Math.sin(2 * p - 0.35);
+}
+function kneeShape(p) {
+  const c = Math.cos(p), s = Math.sin(p);
+  return Math.pow(Math.max(0, c), 0.78) * 1.52 + Math.max(0, -c) * Math.max(0, s) * 0.34;
+}
+
 // Critically-damped spring smoothing (frame-rate independent, zero overshoot jitter)
 function smoothDamp(current, target, stateObj, velKey, smoothTime, dt) {
   const omega = 2.0 / Math.max(0.0001, smoothTime);
@@ -6728,22 +6749,7 @@ function animate(now) {
       const A = player.anim || (player.anim = { runW: 0, airW: 0, rollW: 0, skidW: 0, landCushion: 0, s: {}, v: {} });
       if (!A.s) { A.s = {}; A.v = {}; }
 
-      // Critically-damped spring integrator for silky-smooth zero-snap joint motion
-      const springJ = (key, target, omega) => {
-        const cur = A.s[key] || 0;
-        let vel = A.v[key] || 0;
-        const cdt = Math.min(dt, 0.05);
-        const f = 1 + 2 * cdt * omega;
-        const oo = omega * omega;
-        const hoo = cdt * oo;
-        const hhoo = cdt * hoo;
-        const detInv = 1 / (f + hhoo);
-        const nextCur = (f * cur + cdt * vel + hhoo * target) * detInv;
-        const nextVel = (vel + hoo * (target - cur)) * detInv;
-        A.s[key] = nextCur;
-        A.v[key] = nextVel;
-        return nextCur;
-      };
+      const _jCdt = Math.min(dt, 0.05);
 
       const runTarget = isMoving ? Math.min(1.08, Math.max(moveInput ? 0.55 : 0, speedRatio * 1.05)) : 0;
       const runRate = runTarget > A.runW ? 34 : 20;
@@ -6778,7 +6784,6 @@ function animate(now) {
       // Asymmetric wave shaping (eliminates robotic sine look: snappier forward reach, punchy push-off!)
       const pL = player.runPhase;
       const pR = player.runPhase + Math.PI;
-      const gaitCurve = (p) => Math.sin(p) + 0.16 * Math.sin(2 * p - 0.35);
       const hipDriveL = gaitCurve(pL);
       const hipDriveR = gaitCurve(pR);
 
@@ -6801,10 +6806,10 @@ function animate(now) {
       const wallLookY = -(A.wallW || 0) * (player.wallDir || 0);
 
       // 1. Pelvis: true Contact->Down->Passing->Up vertical bounce (drops sharpest right after contact!) + turn banking
-      const pelvDipY = springJ('pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW * _spHeadBob - A.landCushion * 0.09 - _cdCrouch * 0.11 - peekW * 0.085 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
-      const pelvX = springJ('pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + peekW * 0.24 + fastFallW * 0.20 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
-      const pelvY = springJ('pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
-      const pelvZ = springJ('pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 - (A.wallW || 0) * player.wallDir * 0.16 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
+      const pelvDipY = stepJointSpring(A, _jCdt, 'pelvDipY', -Math.cos(2 * pL - 0.55) * 0.062 * A.runW * _spHeadBob - A.landCushion * 0.09 - _cdCrouch * 0.11 - peekW * 0.085 + Math.sin(t * 2.4) * 0.012 * idleW, 42);
+      const pelvX = stepJointSpring(A, _jCdt, 'pelvX', A.runW * 0.22 * _spLean + _cdCrouch * 0.28 + peekW * 0.24 + fastFallW * 0.20 + A.rollW * 0.18 + A.landCushion * 0.16 - A.skidW * 0.22 - riseW * 0.10 + fallW * 0.08, 22);
+      const pelvY = stepJointSpring(A, _jCdt, 'pelvY', -sinP * 0.20 * A.runW + Math.sin(t * 1.15) * 0.04 * idleW, 38);
+      const pelvZ = stepJointSpring(A, _jCdt, 'pelvZ',  sinP * 0.08 * A.runW + turnBank * 0.55 - (A.wallW || 0) * player.wallDir * 0.16 + Math.sin(t * 1.15) * 0.025 * idleW, 20);
       if (J.pelvis) {
         J.pelvis.rotation.set(pelvX, pelvY, pelvZ);
         if (J.pelvis.userData.baseY !== undefined) J.pelvis.position.y = J.pelvis.userData.baseY + pelvDipY;
@@ -6812,20 +6817,20 @@ function animate(now) {
 
       // 2. Chest: overlapping counter-twist (lags pelvis by 0.28 rad), rhythmic breathing, & proud jump arch
       const breath = Math.sin(t * 2.4) * 0.042 * idleW;
-      const chestX = springJ('chestX', breath + peekW * 0.16 + fastFallW * 0.26 + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
-      const chestY = springJ('chestY',  sinChest * 0.26 * A.runW + Math.sin(t * 0.85) * 0.055 * idleW, 36);
-      const chestZ = springJ('chestZ', -sinChest * 0.065 * A.runW + turnBank * 0.35 - Math.sin(t * 1.15) * 0.022 * idleW, 19);
+      const chestX = stepJointSpring(A, _jCdt, 'chestX', breath + peekW * 0.16 + fastFallW * 0.26 + A.runW * (0.12 + Math.cos(2 * pL - 0.7) * 0.045) + A.rollW * 0.22 + A.landCushion * 0.16 - A.skidW * 0.12 - riseW * 0.16 + fallW * 0.08, 21);
+      const chestY = stepJointSpring(A, _jCdt, 'chestY',  sinChest * 0.26 * A.runW + Math.sin(t * 0.85) * 0.055 * idleW, 36);
+      const chestZ = stepJointSpring(A, _jCdt, 'chestZ', -sinChest * 0.065 * A.runW + turnBank * 0.35 - Math.sin(t * 1.15) * 0.022 * idleW, 19);
       if (J.chest) J.chest.rotation.set(chestX, chestY, chestZ);
 
       // 3. Neck: leads gaze turns & counter-stabilizes torso pitch
-      const neckX = springJ('neckX', -A.runW * 0.15 + peekW * 0.14 + fastFallW * 0.12 + A.rollW * 0.12 - A.landCushion * 0.14 + A.skidW * 0.14 + riseW * 0.10 - fallW * 0.08, 20);
-      const neckY = springJ('neckY', Math.sin(t * 0.82 + 0.35) * 0.075 * idleW - sinHead * 0.06 * A.runW + wallLookY * 0.28, 16);
+      const neckX = stepJointSpring(A, _jCdt, 'neckX', -A.runW * 0.15 + peekW * 0.14 + fastFallW * 0.12 + A.rollW * 0.12 - A.landCushion * 0.14 + A.skidW * 0.14 + riseW * 0.10 - fallW * 0.08, 20);
+      const neckY = stepJointSpring(A, _jCdt, 'neckY', Math.sin(t * 0.82 + 0.35) * 0.075 * idleW - sinHead * 0.06 * A.runW + wallLookY * 0.28, 16);
       if (J.neck) J.neck.rotation.set(neckX, neckY, 0);
 
       // 4. Head: overlapping follow-through (lags chest by 0.45 rad), level horizon lock, curious idle look-around
-      const headX = springJ('headX', -A.runW * (0.13 + Math.cos(2 * pL - 1.0) * 0.04) + peekW * 0.24 + fastFallW * 0.18 + A.rollW * 0.16 - A.landCushion * 0.12 + A.skidW * 0.12 + riseW * 0.08 - fallW * 0.10 + Math.sin(t * 1.45) * 0.04 * idleW, 19);
-      const headY = springJ('headY', Math.sin(t * 0.82) * 0.14 * idleW + wallLookY * 0.44, 14);
-      const headZ = springJ('headZ',  sinHead * 0.045 * A.runW - turnBank * 0.30 + Math.sin(t * 1.05) * 0.05 * idleW, 15);
+      const headX = stepJointSpring(A, _jCdt, 'headX', -A.runW * (0.13 + Math.cos(2 * pL - 1.0) * 0.04) + peekW * 0.24 + fastFallW * 0.18 + A.rollW * 0.16 - A.landCushion * 0.12 + A.skidW * 0.12 + riseW * 0.08 - fallW * 0.10 + Math.sin(t * 1.45) * 0.04 * idleW, 19);
+      const headY = stepJointSpring(A, _jCdt, 'headY', Math.sin(t * 0.82) * 0.14 * idleW + wallLookY * 0.44, 14);
+      const headZ = stepJointSpring(A, _jCdt, 'headZ',  sinHead * 0.045 * A.runW - turnBank * 0.30 + Math.sin(t * 1.05) * 0.05 * idleW, 15);
       if (J.head) J.head.rotation.set(headX, headY, headZ);
       if (J.heroRibbonL || J.heroRibbonR) {
         const hSpdNorm = Math.min(1.3, Math.hypot(player.vx, player.vy * 0.35) / 280);
@@ -6852,8 +6857,8 @@ function animate(now) {
       const earWindR = updW * (0.34 + Math.sin(t * 16.0 + 1.2) * 0.14) - boostW * 0.52 - fastFallW * 0.44 - (A.wallW || 0) * 0.20;
       const _cdEarPin = -_cdCrouch * 0.34;
       const _bunnyIdleTilt = (_sp === 'bunny') ? Math.sin(t * 1.9) * 0.08 * idleW : 0;
-      const earLRot = springJ('earL', (player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn - earFlick + earWindL + _cdEarPin + _bunnyIdleTilt, 18);
-      const earRRot = springJ('earR', (player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn + earWindR + _cdEarPin - _bunnyIdleTilt, 17);
+      const earLRot = stepJointSpring(A, _jCdt, 'earL', (player.earLag * 1.30 + A.runW * (-0.26 + Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn - earFlick + earWindL + _cdEarPin + _bunnyIdleTilt, 18);
+      const earRRot = stepJointSpring(A, _jCdt, 'earR', (player.earLag * 1.22 + A.runW * (-0.26 - Math.cos(2 * pL - 1.2) * 0.12)) * _spEarn + earWindR + _cdEarPin - _bunnyIdleTilt, 17);
       if (J.earL) J.earL.rotation.x = earLRot;
       if (J.earR) J.earR.rotation.x = earRRot;
 
@@ -6862,12 +6867,12 @@ function animate(now) {
       const scarfFlutterL = Math.sin(t * (4.5 + A.runW * 13.0 + updW * 14.0 + boostW * 18.0)) * (0.08 + A.runW * 0.24 + A.airW * 0.20 + updW * 0.28 + boostW * 0.24);
       const scarfFlutterR = Math.sin(t * (4.8 + A.runW * 13.0 + updW * 14.0 + boostW * 18.0) + 1.1) * (0.08 + A.runW * 0.22 + A.airW * 0.18 + updW * 0.26 + boostW * 0.22);
       if (J.scarfL) {
-        J.scarfL.rotation.x = springJ('scarfLX', scarfLift + scarfFlutterL, 16);
-        J.scarfL.rotation.y = springJ('scarfLY', turnBank * 1.2 + scarfFlutterL * 0.6, 15);
+        J.scarfL.rotation.x = stepJointSpring(A, _jCdt, 'scarfLX', scarfLift + scarfFlutterL, 16);
+        J.scarfL.rotation.y = stepJointSpring(A, _jCdt, 'scarfLY', turnBank * 1.2 + scarfFlutterL * 0.6, 15);
       }
       if (J.scarfR) {
-        J.scarfR.rotation.x = springJ('scarfRX', scarfLift * 0.92 + scarfFlutterR, 15);
-        J.scarfR.rotation.y = springJ('scarfRY', turnBank * 1.1 - scarfFlutterR * 0.6, 14);
+        J.scarfR.rotation.x = stepJointSpring(A, _jCdt, 'scarfRX', scarfLift * 0.92 + scarfFlutterR, 15);
+        J.scarfR.rotation.y = stepJointSpring(A, _jCdt, 'scarfRY', turnBank * 1.1 - scarfFlutterR * 0.6, 14);
       }
 
       // 7–10. 2-Bone Arms: Snappy Zero-Lag Drive + Two-Handed Acorn Carry Pose + Emote Wave!
@@ -6923,11 +6928,11 @@ function animate(now) {
         elRT = -0.42;
       }
 
-      const armOut = springJ('armOut', armOutT, 30);
-      const shL = springJ('shL', shLT, 50);
-      const shR = springJ('shR', shRT, 50);
-      const elL = springJ('elL', elLT, 52);
-      const elR = springJ('elR', elRT, 52);
+      const armOut = stepJointSpring(A, _jCdt, 'armOut', armOutT, 30);
+      const shL = stepJointSpring(A, _jCdt, 'shL', shLT, 50);
+      const shR = stepJointSpring(A, _jCdt, 'shR', shRT, 50);
+      const elL = stepJointSpring(A, _jCdt, 'elL', elLT, 52);
+      const elR = stepJointSpring(A, _jCdt, 'elR', elRT, 52);
       if (J.shoulderL) { J.shoulderL.rotation.x = shL; J.shoulderL.rotation.z = armOut; }
       if (J.shoulderR) { J.shoulderR.rotation.x = shR; J.shoulderR.rotation.z = -armOut; }
       if (J.elbowL) J.elbowL.rotation.x = elL;
@@ -6938,20 +6943,14 @@ function animate(now) {
       const updLegFlutter = Math.sin(t * 12.0) * 0.34 * updW;
       const hipLT = -hipDriveL * 1.18 * A.runW + (-1.12 * riseW - 0.56 * apexW - 0.44 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 + updLegFlutter) * updW + vineSwingLag - 0.32 * (A.vineW || 0) - 0.36 * fastFallW - 0.88 * A.rollW - 0.62 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
       const hipRT = -hipDriveR * 1.18 * A.runW + ( 0.52 * riseW + 0.16 * apexW + 0.20 * fallW) * (1 - (A.vineW || 0) * 0.8) * (1 - updW * 0.65) + (-0.28 - updLegFlutter) * updW + vineSwingLag - 0.18 * (A.vineW || 0) - 0.36 * fastFallW - 0.88 * A.rollW + 0.32 * A.skidW - 0.62 * A.landCushion - 0.06 * idleW;
-      const hipL = springJ('hipL', hipLT, 54);
-      const hipR = springJ('hipR', hipRT, 54);
+      const hipL = stepJointSpring(A, _jCdt, 'hipL', hipLT, 54);
+      const hipR = stepJointSpring(A, _jCdt, 'hipR', hipRT, 54);
 
-      // Shaped knee curve: crisp high bend on passing swing (cos > 0), soft shock-absorb on down-contact, straight on push-off!
-      const kneeShape = (p) => {
-        const c = Math.cos(p), s = Math.sin(p);
-        const swingLift = Math.pow(Math.max(0, c), 0.78) * 1.52;
-        const downAbsorb = Math.max(0, -c) * Math.max(0, s) * 0.34;
-        return swingLift + downAbsorb;
-      };
+      // Shaped knee curve (hoisted): crisp high bend on passing swing, soft shock-absorb on down-contact, straight on push-off!
       const kneeLT = 0.10 * idleW + (0.04 + kneeShape(pL)) * A.runW + (1.35 * riseW + 0.78 * apexW + 0.52 * fallW) + 0.55 * fastFallW + 1.25 * A.rollW + 0.28 * A.skidW + 1.15 * A.landCushion;
       const kneeRT = 0.10 * idleW + (0.04 + kneeShape(pR)) * A.runW + (0.36 * riseW + 0.58 * apexW + 0.42 * fallW) + 0.55 * fastFallW + 1.25 * A.rollW + 0.48 * A.skidW + 1.15 * A.landCushion;
-      const kneeL = springJ('kneeL', kneeLT, 56);
-      const kneeR = springJ('kneeR', kneeRT, 56);
+      const kneeL = stepJointSpring(A, _jCdt, 'kneeL', kneeLT, 56);
+      const kneeR = stepJointSpring(A, _jCdt, 'kneeR', kneeRT, 56);
       if (J.hipL) J.hipL.rotation.x = hipL;
       if (J.hipR) J.hipR.rotation.x = hipR;
       if (J.kneeL) J.kneeL.rotation.x = kneeL;
@@ -6977,8 +6976,8 @@ function animate(now) {
       const acornJoy = player.hasAcorn ? 1 : 0;
       const wagFreq = 3.8 + A.runW * 9.5 + A.rollW * 12 + acornJoy * 3.5 + updW * 5.0;
       const wagAmp = 0.11 + A.runW * 0.19 + acornJoy * 0.09 + updW * 0.12 - boostW * 0.08;
-      const tailY = springJ('tailY', Math.sin(t * wagFreq) * Math.max(0.04, wagAmp), 15);
-      const tailX = springJ('tailX', -0.18 * A.runW + 0.28 * A.airW + 0.15 * A.landCushion + updW * 0.42 - boostW * 0.36, 14);
+      const tailY = stepJointSpring(A, _jCdt, 'tailY', Math.sin(t * wagFreq) * Math.max(0.04, wagAmp), 15);
+      const tailX = stepJointSpring(A, _jCdt, 'tailX', -0.18 * A.runW + 0.28 * A.airW + 0.15 * A.landCushion + updW * 0.42 - boostW * 0.36, 14);
       if (J.tail) J.tail.rotation.set(tailX, tailY, 0);
 
       // Grounded contact shadow with smooth quadratic height falloff & squashXZ coupling
@@ -7068,7 +7067,8 @@ function animate(now) {
     }
 
     // Elastic pop-up animation for newly planted farm sprouts
-    for (const fp of dynamicObjects.farmPlots) {
+    for (let fi = 0; fi < dynamicObjects.farmPlots.length; fi++) {
+      const fp = dynamicObjects.farmPlots[fi];
       if (fp.sprout && fp.growT && fp.growT < 1.0) {
         fp.growT = Math.min(1.0, fp.growT + dt * 2.6);
         const s = fp.growT < 0.7 ? (fp.growT / 0.7) * 1.18 : (1.18 - ((fp.growT - 0.7) / 0.3) * 0.18);
@@ -7303,7 +7303,8 @@ function animate(now) {
     }
 
     // Wind-swaying 3D foliage, drifting valley mist & tumbling meadow leaves
-    for (const f of dynamicObjects.foliage) {
+    for (let fi = 0; fi < dynamicObjects.foliage.length; fi++) {
+      const f = dynamicObjects.foliage[fi];
       const _fAmp = (typeof f.amp === 'number') ? f.amp : 0.032;
       f.mesh.rotation.z = Math.sin(t * 2.0 + f.phase) * _fAmp + Math.sin(t * 4.3 + f.phase * 1.7) * (_fAmp * 0.35);
     }
@@ -8203,7 +8204,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.8',
+    version: '1.1.9',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
