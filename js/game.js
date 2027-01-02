@@ -1516,6 +1516,11 @@ function rebuildPlatformCache() {
   cachedPlatforms = activeLevel.platforms.concat(shamanPlatforms);
 }
 
+function sweptPointDist(x0, y0, dx, dy, len2, tx, ty) {
+  const t = len2 > 1e-4 ? Math.max(0, Math.min(1, ((tx - x0) * dx + (ty - y0) * dy) / len2)) : 1;
+  return Math.hypot((x0 + dx * t) - tx, (y0 + dy * t) - ty);
+}
+
 // Critically-damped spring smoothing (frame-rate independent, zero overshoot jitter)
 function smoothDamp(current, target, stateObj, velKey, smoothTime, dt) {
   const omega = 2.0 / Math.max(0.0001, smoothTime);
@@ -5313,7 +5318,7 @@ function stepPhysics(dt, time) {
       if (!rv.grounded && rv.vy > 110 && rv.boostCd <= 0 && goalTarget.y > rv.y + 72) {
         for (let pi = 0; pi < cachedPlatforms.length; pi++) {
           const p = cachedPlatforms[pi];
-          if (p.collapsed) continue;
+          if (p.collapsed || p.solid === false) continue;
           if (rv.x >= p.x + 8 && rv.x <= p.x + p.w - 8 && p.y > rv.y && p.y <= rv.y + 420) {
             rvFastFall = true;
             break;
@@ -5424,14 +5429,18 @@ function stepPhysics(dt, time) {
         let groundFar = false;
         let wallAhead = false;
         let higherPlatAhead = false;
+        let ceilingBlocked = false;
         for (let pi = 0; pi < cachedPlatforms.length; pi++) {
           const p = cachedPlatforms[pi];
-          if (p.collapsed) continue;
+          if (p.collapsed || p.solid === false) continue;
           const crumbleUnsafe = !!(p.crumble && p.crumbleState === 'shaking' && p.crumbleTimer < 0.28);
           if (!crumbleUnsafe && probeNear >= p.x && probeNear <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundNear = true;
-          if (probeFar >= p.x && probeFar <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundFar = true;
+          if (!crumbleUnsafe && probeFar >= p.x && probeFar <= p.x + p.w && Math.abs(p.y - rv.y) <= 26) groundFar = true;
           if (probeNear >= p.x - 6 && probeNear <= p.x + p.w + 6 && p.y < rv.y - 16 && p.y + p.h > rv.y - 46) wallAhead = true;
           if (probeFar >= p.x && probeFar <= p.x + p.w && p.y < rv.y - 34 && p.y > rv.y - 155) higherPlatAhead = true;
+          if (!p.crumble && p.h >= 18 && rv.x + 14 > p.x && rv.x - 14 < p.x + p.w && p.y + p.h <= rv.y - 42 && p.y + p.h >= rv.y - 120) {
+            ceilingBlocked = true;
+          }
         }
 
         // v62: Proactive Wind-Jet Booster Gate & Updraft/Spring climb-assist targeting
@@ -5510,7 +5519,7 @@ function stepPhysics(dt, time) {
         if (rvCanJump && rv.jumpCd <= 0 && !(waitForFerry && rv.ferryWait < 0.65)) {
           const onShakingCrumble = !!(rv.ridingPlat && rv.ridingPlat.crumble && rv.ridingPlat.crumbleState === 'shaking');
           const onStickyChoc = !!(rv.ridingPlat && rv.ridingPlat.kind === 'chocolate' && groundFar && Math.abs(dxGoal) > 95);
-          const needClimb = !flatSpringAhead && ((goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead);
+          const needClimb = !flatSpringAhead && !ceilingBlocked && ((goalTarget.y < rv.y - 46 && Math.abs(dxGoal) < 280) || higherPlatAhead);
           if (!groundNear || wallAhead || needClimb || boosterAhead || updraftAhead || elevatedSpringAhead || vineAhead || onShakingCrumble || onStickyChoc) {
             // v70: Inherit 55% of horizontal moving-platform velocity on rival ferry leaps
             if (rv.ridingPlat && rv.ridingPlat.dx) {
@@ -5553,7 +5562,7 @@ function stepPhysics(dt, time) {
       // Solid X-axis wall push-out + v1.0.98 Rival Toe-Clip Ledge Mantle
       for (let pi = 0; pi < cachedPlatforms.length; pi++) {
         const p = cachedPlatforms[pi];
-        if (p.collapsed) continue;
+        if (p.collapsed || p.solid === false) continue;
         if (rv.y - 8 > p.y && rv.y - 42 < p.y + p.h) {
           const hitL = rv.x + 15 > p.x && prevRX + 15 <= p.x + 8;
           const hitR = rv.x - 15 < p.x + p.w && prevRX - 15 >= p.x + p.w - 8;
@@ -5591,7 +5600,7 @@ function stepPhysics(dt, time) {
       let bestFloor = null;
       for (let pi = 0; pi < cachedPlatforms.length; pi++) {
         const p = cachedPlatforms[pi];
-        if (p.collapsed) continue;
+        if (p.collapsed || p.solid === false) continue;
         if (rv.x + 15 > p.x && rv.x - 15 < p.x + p.w) {
           const prevPlatY = p.y - (p.dy || 0);
           if (rv.vy >= 0 && prevRY <= prevPlatY + 18 && rv.y >= p.y - 0.5) {
@@ -5654,7 +5663,7 @@ function stepPhysics(dt, time) {
             bestFloor.crumbleTimer = 0.65;
             spawnBurst(toWX(rv.x), toWY(bestFloor.y, activeLevel.height) + 0.08, 0xd6b083, 4, 1.5, { grav: 4.5, scale0: 0.45, scaleEnd: 0.05, life: 0.28 });
           }
-          if (!bestFloor.crumble && !bestFloor.collapsed && bestFloor.w >= 40) {
+          if (!bestFloor.crumble && !bestFloor.collapsed && bestFloor.solid !== false && bestFloor.w >= 40) {
             rv.lastSafeX = Math.max(bestFloor.x + 18, Math.min(bestFloor.x + bestFloor.w - 18, rv.x));
             rv.lastSafeY = bestFloor.y;
           }
@@ -5713,18 +5722,11 @@ function stepPhysics(dt, time) {
         rv.lastY = rv.y;
         rv.bestY = rv.y;
       }
-      // v1.1.2: Swept segment-to-point Acorn & Burrow proximity so high-speed booster/roll leaps never tunnel past goals
+      // v1.1.2 + v1.1.6: Zero-alloc swept segment-to-point Acorn & Burrow proximity
       const rvMoveDx = rv.x - prevRX;
       const rvMoveDy = rv.y - prevRY;
       const rvMoveLen2 = rvMoveDx * rvMoveDx + rvMoveDy * rvMoveDy;
-      const rvSweptDist = (tx, ty, yOff) => {
-        const sy = prevRY - yOff;
-        const t = rvMoveLen2 > 1e-4
-          ? Math.max(0, Math.min(1, ((tx - prevRX) * rvMoveDx + (ty - sy) * rvMoveDy) / rvMoveLen2))
-          : 1;
-        return Math.hypot((prevRX + rvMoveDx * t) - tx, (sy + rvMoveDy * t) - ty);
-      };
-      if (!rv.hasAcorn && acornPt && rvSweptDist(acornPt.x, acornPt.y, 24) < 58) {
+      if (!rv.hasAcorn && acornPt && sweptPointDist(prevRX, prevRY - 24, rvMoveDx, rvMoveDy, rvMoveLen2, acornPt.x, acornPt.y) < 58) {
         rv.hasAcorn = true;
         rv.acornTime = levelTime;
         rv.bestY = rv.y;
@@ -5748,7 +5750,7 @@ function stepPhysics(dt, time) {
           leadSec ? `${rv.label || 'RIVAL'} ACORN (+${leadSec}s LEAD!)` : `${rv.label || 'RIVAL'} GOT ACORN!`,
           'combo'
         );
-      } else if (rv.hasAcorn && holePt && rvSweptDist(holePt.x, holePt.y, 0) < 64) {
+      } else if (rv.hasAcorn && holePt && sweptPointDist(prevRX, prevRY, rvMoveDx, rvMoveDy, rvMoveLen2, holePt.x, holePt.y) < 64) {
         rv.finished = true;
         rv.finishTime = levelTime;
         rv.vx = 0;
@@ -5756,8 +5758,13 @@ function stepPhysics(dt, time) {
       }
     }
 
-    // Update 1st/2nd rank pill, overtake popups & live race mini-track bar
-    const isFirst = !rv.finished && (pProg >= rProg);
+    // Update 1st/2nd rank pill, overtake popups & live race mini-track bar (v1.1.6: 0.012 neck-and-neck hysteresis)
+    const leadMargin = pProg - rProg;
+    const isFirst = rv.finished
+      ? false
+      : ((!!player.hasAcorn !== !!rv.hasAcorn)
+        ? (leadMargin >= 0)
+        : (rv.wasFirst ? leadMargin >= -0.012 : leadMargin >= 0.012));
     if (isFirst !== rv.wasFirst) {
       rv.wasFirst = isFirst;
       if (rv.leadCd <= 0) {
@@ -8177,7 +8184,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.5',
+    version: '1.1.6',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
