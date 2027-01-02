@@ -4255,9 +4255,42 @@ function triggerVictory() {
   if (player.levelComplete) return;
   player.levelComplete = true;
   const hasRival = !!dynamicObjects.rival;
-  const beatRival = hasRival && !dynamicObjects.rival.finished;
-  const rewardCoins = beatRival ? 50 : 25;
+  const rvObj = dynamicObjects.rival;
+  const beatRival = hasRival && !rvObj.finished;
+  const vHole = activeLevel.hole || activeLevel.burrow || activeLevel.spawn;
+  const vAcorn = activeLevel.acorn;
+  let aheadM = null;
+  if (beatRival && rvObj && vHole) {
+    const remPx = rvObj.hasAcorn
+      ? Math.hypot(rvObj.x - vHole.x, rvObj.y - vHole.y)
+      : ((vAcorn ? Math.hypot(rvObj.x - vAcorn.x, rvObj.y - vAcorn.y) : 0) + (vAcorn ? Math.hypot(vHole.x - vAcorn.x, vHole.y - vAcorn.y) : 0));
+    aheadM = Math.max(1, Math.round(remPx * SCALE));
+  }
+  const closeWin = beatRival && rvObj && rvObj.hasAcorn && (aheadM === null || aheadM <= 14);
+  const rewardCoins = beatRival ? (closeWin ? 60 : 50) : 25;
   acornCoins += rewardCoins;
+  // v1.2.0: Snap live race mini-track bar & rank pill cleanly to finish state on victory
+  if (hasRival) {
+    const hs = HUD_DOM._state;
+    const rankPill = HUD_DOM.get('race-rank-pill');
+    const rankNum = HUD_DOM.get('race-rank-num');
+    if (rankPill && rankNum) {
+      hs.rankFirst = beatRival;
+      rankNum.textContent = beatRival ? '1st' : '2nd';
+      rankPill.classList.toggle('rank-1st', beatRival);
+      rankPill.classList.toggle('rank-2nd', !beatRival);
+    }
+    const pDot = HUD_DOM.get('race-dot-player');
+    const tFill = HUD_DOM.get('race-track-fill');
+    const legLbl = HUD_DOM.get('race-leg-lbl');
+    if (pDot) { hs.pPct = '0.0%'; pDot.style.left = '0.0%'; }
+    if (tFill) { hs.fPct = '100.0%'; tFill.style.width = '100.0%'; }
+    if (legLbl) {
+      const doneTxt = beatRival ? (closeWin ? 'PHOTO FINISH · 1ST!' : 'FINISH · 1ST!') : 'FINISH · 2ND';
+      hs.legTxt = doneTxt;
+      legLbl.textContent = doneTxt;
+    }
+  }
   SFX.win();
   if (activeLevel && activeLevel.hole) {
     const hx = toWX(activeLevel.hole.x);
@@ -4293,18 +4326,7 @@ function triggerVictory() {
   if (vcEl) vcEl.textContent = `x${comboState.maxCount}`;
   if (pbEl) pbEl.classList.toggle('hidden', !rec.isNewBest);
 
-  const rvObj = dynamicObjects.rival;
   const rvName = (rvObj && rvObj.label) ? rvObj.label : 'Rival';
-  const vHole = activeLevel.hole || activeLevel.burrow || activeLevel.spawn;
-  const vAcorn = activeLevel.acorn;
-  let aheadM = null;
-  if (beatRival && rvObj && vHole) {
-    const remPx = rvObj.hasAcorn
-      ? Math.hypot(rvObj.x - vHole.x, rvObj.y - vHole.y)
-      : ((vAcorn ? Math.hypot(rvObj.x - vAcorn.x, rvObj.y - vAcorn.y) : 0) + (vAcorn ? Math.hypot(vHole.x - vAcorn.x, vHole.y - vAcorn.y) : 0));
-    aheadM = Math.max(1, Math.round(remPx * SCALE));
-  }
-  const closeWin = beatRival && rvObj && rvObj.hasAcorn && (aheadM === null || aheadM <= 14);
   const behindSec = (!beatRival && rvObj && typeof rvObj.finishTime === 'number')
     ? Math.max(0.1, levelTime - rvObj.finishTime).toFixed(1)
     : null;
@@ -4313,7 +4335,7 @@ function triggerVictory() {
   document.getElementById('victory-title').textContent = `${activeLevel.name}${placeTag}`;
   document.getElementById('victory-body').textContent = hasRival
     ? (beatRival
-        ? `1st Place Victory! You beat ${rvName}${marginTxt}${closeWin ? ' in a thrilling photo finish' : ''} and earned +${rewardCoins} Acorn Coins (+25 Race Bonus)! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
+        ? `1st Place Victory! You beat ${rvName}${marginTxt}${closeWin ? ' in a thrilling photo finish' : ''} and earned +${rewardCoins} Acorn Coins (${closeWin ? '+25 Race +10 Photo Finish' : '+25 Race Bonus'})! Ready for ${nextLvl.name}: ${nextLvl.theme}?`
         : `2nd Place Finish — ${rvName} reached the burrow${behindSec ? ` ${behindSec}s` : ''} ahead (+${rewardCoins} Acorn Coins). Ready for ${nextLvl.name}: ${nextLvl.theme}?`)
     : `You earned +${rewardCoins} Acorn Coins! Ready for ${nextLvl.name}: ${nextLvl.theme}?`;
   document.getElementById('btn-next-level').textContent = `Next: ${nextLvl.theme}`;
@@ -5388,12 +5410,15 @@ function stepPhysics(dt, time) {
           }
         }
       }
-      // v58 + v1.1.2: Rival vine-vault with aero arc preservation & physical vine pendulum recoil
+      // v58 + v1.1.2 + v1.2.0: Swept rival vine-vault with aero arc preservation & physical vine pendulum recoil
       if (!rv.grounded && dynamicObjects.vineAnchor && rv.jumpCd <= 0) {
         const v = dynamicObjects.vineAnchor;
         const tipX = v.x + Math.sin(v.angle || 0) * Math.max(90, v.length);
         const tipY = v.y + Math.cos(v.angle || 0) * Math.max(90, v.length);
-        if (Math.hypot(rv.x - tipX, (rv.y - 24) - tipY) < 58) {
+        const rvVDx = rv.vx * dt;
+        const rvVDy = rv.vy * dt;
+        const rvVLen2 = rvVDx * rvVDx + rvVDy * rvVDy;
+        if (sweptPointDist(rv.x, rv.y - 24, rvVDx, rvVDy, rvVLen2, tipX, tipY) < 58) {
           const vDir = dir || rv.facing || 1;
           rv.vx = vDir * 380;
           rv.vy = -440;
@@ -5704,7 +5729,17 @@ function stepPhysics(dt, time) {
           const climbBoost = goalTarget.y < rv.y - 60 ? 128 : 96;
           rv.x = Math.max(40, Math.min(activeLevel.width - 40, rv.x + (dir || 1) * 84));
           rv.y = Math.max(60, rv.y - climbBoost);
+          // v1.2.0: Ensure stuck-recovery vault clears any solid overhang instead of embedding inside it
+          for (let pi = 0; pi < cachedPlatforms.length; pi++) {
+            const p = cachedPlatforms[pi];
+            if (p.collapsed || p.solid === false) continue;
+            if (rv.x + 15 > p.x && rv.x - 15 < p.x + p.w && rv.y > p.y && rv.y - 44 < p.y + p.h) {
+              rv.y = Math.max(60, p.y - 2);
+            }
+          }
           rv.vy = -290;
+          rv.rolling = 0;
+          rv.coyoteTimer = 0;
           rv.stuckTimer = 0;
           rv.lastX = rv.x;
           rv.lastY = rv.y;
@@ -8204,7 +8239,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.9',
+    version: '1.2.0',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
