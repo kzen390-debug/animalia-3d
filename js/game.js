@@ -1359,27 +1359,36 @@ function hideParticleInstance(im, idx) {
 }
 
 function initParticlePool() {
-  const dustGeo = new THREE.PlaneGeometry(0.28, 0.28);
-  const dustMat = new THREE.MeshBasicMaterial({
-    map: PROC_TEX.pollenDot,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.85,
-    depthWrite: false
-  });
+  // v1.1.1: Hoist shared particle geometries & materials so stage reloads never re-compile or leak GPU buffers
+  if (!initParticlePool._shared) {
+    const dustGeo = new THREE.PlaneGeometry(0.28, 0.28);
+    const fxGeo = new THREE.PlaneGeometry(0.32, 0.32);
+    SHARED_GEOS.add(dustGeo);
+    SHARED_GEOS.add(fxGeo);
+    const dustMat = new THREE.MeshBasicMaterial({
+      map: PROC_TEX.pollenDot,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false
+    });
+    dustMat.userData = { shared: true };
+    const fxMat = new THREE.MeshBasicMaterial({
+      map: PROC_TEX.pollenDot,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    fxMat.userData = { shared: true };
+    initParticlePool._shared = { dustGeo, dustMat, fxGeo, fxMat };
+  }
+  const { dustGeo, dustMat, fxGeo, fxMat } = initParticlePool._shared;
   dustIM = new THREE.InstancedMesh(dustGeo, dustMat, DUST_POOL_SIZE);
   dustIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   dustIM.frustumCulled = false;
 
-  const fxGeo = new THREE.PlaneGeometry(0.32, 0.32);
-  const fxMat = new THREE.MeshBasicMaterial({
-    map: PROC_TEX.pollenDot,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.95,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
   fxIM = new THREE.InstancedMesh(fxGeo, fxMat, FX_POOL_SIZE);
   fxIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   fxIM.frustumCulled = false;
@@ -2426,6 +2435,19 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
   const h = p.h * SCALE;
   const depth = 3.2;
   const group = new THREE.Group();
+  const baseWX = toWX(p.x + p.w / 2);
+  const baseWY = toWY(p.y + p.h / 2, levelH);
+  // v1.1.1: Stage-wide InstancedMesh batching for static platform cliff/foliage/trim details (moving/crumbling stay local)
+  const canBatchStatic = Boolean(scenicBatch && !p.move && !p.crumble);
+  const pushStaticInst = (key, geo, mat, lx, ly, lz, rx, ry, rz, sx, sy, sz, r = -1, g = -1, b = -1) => {
+    let bucket = scenicBatch.get(key);
+    if (!bucket) {
+      bucket = { geo, mat, castShadow: false, items: [], colors: r >= 0 ? [] : null };
+      scenicBatch.set(key, bucket);
+    }
+    bucket.items.push(baseWX + lx, baseWY + ly, lz, rx, ry, rz, sx, sy, sz);
+    if (bucket.colors) bucket.colors.push(r, g, b);
+  };
 
   if (p.kind === 'grass') {
     // Extend main ground platforms deeply beneath the viewport so ground NEVER looks like a floating block!
@@ -2537,11 +2559,11 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
     rightFringe.position.set((w + 0.10) * 0.5 + 0.012, h * 0.5 - turfH - fringeH * 0.45, 0);
     group.add(dirt, turf, frontFringe, leftFringe, rightFringe);
 
-    // Instanced rugged cliff-face rock outcrops along left & right cliff walls (1 draw call per grass platform!)
+    // Instanced rugged cliff-face rock outcrops along left & right cliff walls (v1.1.1: stage-wide batched when static)
     const cliffRows = isDeepGround ? (isMobileViewport() ? 6 : 9) : Math.max(2, Math.min(4, Math.ceil(dirtH / 1.2)));
     const cliffCount = cliffRows * 2 * 2;
-    const cliffIM = new THREE.InstancedMesh(sharedCliffRockGeo, sharedCliffRockMat, cliffCount);
-    const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(), _ce = new THREE.Euler(), _cc = new THREE.Color();
+    const cliffIM = canBatchStatic ? null : new THREE.InstancedMesh(sharedCliffRockGeo, sharedCliffRockMat, cliffCount);
+    const _cm = _cliffM, _cp = _cliffP, _cq = _cliffQ, _cs = _cliffS, _ce = _cliffE, _cc = _cliffC;
     let ci = 0;
     const cliffTopY = h * 0.5 - turfH - 0.35;
     const cliffSpanY = Math.min(visualDirtH - 0.6, isDeepGround ? 9.5 : dirtH);
@@ -2555,22 +2577,29 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
           const scX = 0.55 + hash2(r, k, 131) * 0.65;
           const scY = 0.45 + hash2(r, k, 137) * 0.85;
           const scZ = 0.65 + hash2(r, k, 139) * 0.75;
-          _cp.set(outX, cy, cz);
-          _ce.set(hash2(r, k, 149) * 0.8, hash2(r, k, 151) * Math.PI, hash2(r, k, 157) * 0.6);
-          _cq.setFromEuler(_ce);
-          _cs.set(scX, scY, scZ);
-          _cm.compose(_cp, _cq, _cs);
-          cliffIM.setMatrixAt(ci, _cm);
+          const rx = hash2(r, k, 149) * 0.8, ry = hash2(r, k, 151) * Math.PI, rz = hash2(r, k, 157) * 0.6;
           const shade = 0.74 + hash2(r * 5 + k, side, 163) * 0.32 - rf * 0.18;
-          _cc.setRGB(shade * 0.96, shade * 0.90, shade * 0.82);
-          cliffIM.setColorAt(ci, _cc);
-          ci++;
+          if (canBatchStatic) {
+            pushStaticInst('plat_cliff_rock', sharedCliffRockGeo, sharedCliffRockMat, outX, cy, cz, rx, ry, rz, scX, scY, scZ, shade * 0.96, shade * 0.90, shade * 0.82);
+          } else {
+            _cp.set(outX, cy, cz);
+            _ce.set(rx, ry, rz);
+            _cq.setFromEuler(_ce);
+            _cs.set(scX, scY, scZ);
+            _cm.compose(_cp, _cq, _cs);
+            cliffIM.setMatrixAt(ci, _cm);
+            _cc.setRGB(shade * 0.96, shade * 0.90, shade * 0.82);
+            cliffIM.setColorAt(ci, _cc);
+            ci++;
+          }
         }
       }
     }
-    cliffIM.instanceMatrix.needsUpdate = true;
-    if (cliffIM.instanceColor) cliffIM.instanceColor.needsUpdate = true;
-    group.add(cliffIM);
+    if (cliffIM) {
+      cliffIM.instanceMatrix.needsUpdate = true;
+      if (cliffIM.instanceColor) cliffIM.instanceColor.needsUpdate = true;
+      group.add(cliffIM);
+    }
 
     // Real-life organic clustered meadow grass & wildflowers (natural clumps + open clearings + tint variation!)
     const clumpCount = Math.max(2, Math.min(isMobileViewport() ? 7 : 12, Math.floor(w / 2.2)));
@@ -2647,85 +2676,128 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
       }
     }
     if (pebbleSpecs.length > 0) {
-      const pebbleIM = new THREE.InstancedMesh(sharedPebbleGeo, sharedPebbleMat, pebbleSpecs.length);
-      for (let pi = 0; pi < pebbleSpecs.length; pi++) {
-        const ps = pebbleSpecs[pi];
-        _tmpObj3D.position.set(ps.x, ps.y, ps.z);
-        _tmpObj3D.rotation.set(0, ps.ry, 0);
-        _tmpObj3D.scale.set(ps.sx, ps.sy, ps.sz);
-        _tmpObj3D.updateMatrix();
-        pebbleIM.setMatrixAt(pi, _tmpObj3D.matrix);
+      if (canBatchStatic) {
+        for (let pi = 0; pi < pebbleSpecs.length; pi++) {
+          const ps = pebbleSpecs[pi];
+          pushStaticInst('plat_pebble', sharedPebbleGeo, sharedPebbleMat, ps.x, ps.y, ps.z, 0, ps.ry, 0, ps.sx, ps.sy, ps.sz);
+        }
+      } else {
+        const pebbleIM = new THREE.InstancedMesh(sharedPebbleGeo, sharedPebbleMat, pebbleSpecs.length);
+        for (let pi = 0; pi < pebbleSpecs.length; pi++) {
+          const ps = pebbleSpecs[pi];
+          _tmpObj3D.position.set(ps.x, ps.y, ps.z);
+          _tmpObj3D.rotation.set(0, ps.ry, 0);
+          _tmpObj3D.scale.set(ps.sx, ps.sy, ps.sz);
+          _tmpObj3D.updateMatrix();
+          pebbleIM.setMatrixAt(pi, _tmpObj3D.matrix);
+        }
+        pebbleIM.instanceMatrix.needsUpdate = true;
+        group.add(pebbleIM);
       }
-      pebbleIM.instanceMatrix.needsUpdate = true;
-      group.add(pebbleIM);
     }
     if (flowerSpecs.length > 0) {
       const flowerPalette = [0xfde047, 0xfffbeb, 0xfda4af, 0x93c5fd, 0xd8b4fe];
-      const flowerIM = new THREE.InstancedMesh(sharedFlowerGeo, sharedFlowerMat, flowerSpecs.length);
       const _flCol = createPlatformMesh._scratchCol || (createPlatformMesh._scratchCol = new THREE.Color());
-      for (let fi = 0; fi < flowerSpecs.length; fi++) {
-        const fs = flowerSpecs[fi];
-        _tmpObj3D.position.set(fs.x, fs.y, fs.z);
-        _tmpObj3D.rotation.set(fs.tiltX, fs.ry, fs.tiltZ);
-        _tmpObj3D.scale.setScalar(fs.sc);
-        _tmpObj3D.updateMatrix();
-        flowerIM.setMatrixAt(fi, _tmpObj3D.matrix);
-        _flCol.setHex(flowerPalette[fs.colIdx % flowerPalette.length]);
-        flowerIM.setColorAt(fi, _flCol);
+      if (canBatchStatic) {
+        for (let fi = 0; fi < flowerSpecs.length; fi++) {
+          const fs = flowerSpecs[fi];
+          _flCol.setHex(flowerPalette[fs.colIdx % flowerPalette.length]);
+          pushStaticInst('plat_flower', sharedFlowerGeo, sharedFlowerMat, fs.x, fs.y, fs.z, fs.tiltX, fs.ry, fs.tiltZ, fs.sc, fs.sc, fs.sc, _flCol.r, _flCol.g, _flCol.b);
+        }
+      } else {
+        const flowerIM = new THREE.InstancedMesh(sharedFlowerGeo, sharedFlowerMat, flowerSpecs.length);
+        for (let fi = 0; fi < flowerSpecs.length; fi++) {
+          const fs = flowerSpecs[fi];
+          _tmpObj3D.position.set(fs.x, fs.y, fs.z);
+          _tmpObj3D.rotation.set(fs.tiltX, fs.ry, fs.tiltZ);
+          _tmpObj3D.scale.setScalar(fs.sc);
+          _tmpObj3D.updateMatrix();
+          flowerIM.setMatrixAt(fi, _tmpObj3D.matrix);
+          _flCol.setHex(flowerPalette[fs.colIdx % flowerPalette.length]);
+          flowerIM.setColorAt(fi, _flCol);
+        }
+        flowerIM.instanceMatrix.needsUpdate = true;
+        if (flowerIM.instanceColor) flowerIM.instanceColor.needsUpdate = true;
+        group.add(flowerIM);
       }
-      flowerIM.instanceMatrix.needsUpdate = true;
-      if (flowerIM.instanceColor) flowerIM.instanceColor.needsUpdate = true;
-      group.add(flowerIM);
     }
     if (mushroomSpecs.length > 0) {
       const mushPalette = [0xdc2626, 0xf59e0b, 0xeab308, 0xa78bfa];
-      const mushStemIM = new THREE.InstancedMesh(sharedMushroomStemGeo, sharedMushroomStemMat, mushroomSpecs.length);
-      const mushCapIM = new THREE.InstancedMesh(sharedMushroomCapGeo, sharedMushroomCapMat, mushroomSpecs.length);
       const _mCol = createPlatformMesh._scratchCol || (createPlatformMesh._scratchCol = new THREE.Color());
-      for (let mi = 0; mi < mushroomSpecs.length; mi++) {
-        const ms = mushroomSpecs[mi];
-        _tmpObj3D.position.set(ms.x, ms.y, ms.z);
-        _tmpObj3D.rotation.set(ms.tiltX, ms.ry, ms.tiltZ);
-        _tmpObj3D.scale.setScalar(ms.sc);
-        _tmpObj3D.updateMatrix();
-        mushStemIM.setMatrixAt(mi, _tmpObj3D.matrix);
-        _tmpObj3D.position.set(
-          ms.x - Math.sin(ms.tiltZ) * 0.145 * ms.sc,
-          ms.y + 0.145 * ms.sc,
-          ms.z + Math.sin(ms.tiltX) * 0.145 * ms.sc
-        );
-        _tmpObj3D.updateMatrix();
-        mushCapIM.setMatrixAt(mi, _tmpObj3D.matrix);
-        _mCol.setHex(mushPalette[ms.colIdx % mushPalette.length]);
-        mushCapIM.setColorAt(mi, _mCol);
+      if (canBatchStatic) {
+        for (let mi = 0; mi < mushroomSpecs.length; mi++) {
+          const ms = mushroomSpecs[mi];
+          pushStaticInst('plat_mush_stem', sharedMushroomStemGeo, sharedMushroomStemMat, ms.x, ms.y, ms.z, ms.tiltX, ms.ry, ms.tiltZ, ms.sc, ms.sc, ms.sc);
+          _mCol.setHex(mushPalette[ms.colIdx % mushPalette.length]);
+          pushStaticInst(
+            'plat_mush_cap', sharedMushroomCapGeo, sharedMushroomCapMat,
+            ms.x - Math.sin(ms.tiltZ) * 0.145 * ms.sc,
+            ms.y + 0.145 * ms.sc,
+            ms.z + Math.sin(ms.tiltX) * 0.145 * ms.sc,
+            ms.tiltX, ms.ry, ms.tiltZ, ms.sc, ms.sc, ms.sc,
+            _mCol.r, _mCol.g, _mCol.b
+          );
+        }
+      } else {
+        const mushStemIM = new THREE.InstancedMesh(sharedMushroomStemGeo, sharedMushroomStemMat, mushroomSpecs.length);
+        const mushCapIM = new THREE.InstancedMesh(sharedMushroomCapGeo, sharedMushroomCapMat, mushroomSpecs.length);
+        for (let mi = 0; mi < mushroomSpecs.length; mi++) {
+          const ms = mushroomSpecs[mi];
+          _tmpObj3D.position.set(ms.x, ms.y, ms.z);
+          _tmpObj3D.rotation.set(ms.tiltX, ms.ry, ms.tiltZ);
+          _tmpObj3D.scale.setScalar(ms.sc);
+          _tmpObj3D.updateMatrix();
+          mushStemIM.setMatrixAt(mi, _tmpObj3D.matrix);
+          _tmpObj3D.position.set(
+            ms.x - Math.sin(ms.tiltZ) * 0.145 * ms.sc,
+            ms.y + 0.145 * ms.sc,
+            ms.z + Math.sin(ms.tiltX) * 0.145 * ms.sc
+          );
+          _tmpObj3D.updateMatrix();
+          mushCapIM.setMatrixAt(mi, _tmpObj3D.matrix);
+          _mCol.setHex(mushPalette[ms.colIdx % mushPalette.length]);
+          mushCapIM.setColorAt(mi, _mCol);
+        }
+        mushStemIM.instanceMatrix.needsUpdate = true;
+        mushCapIM.instanceMatrix.needsUpdate = true;
+        if (mushCapIM.instanceColor) mushCapIM.instanceColor.needsUpdate = true;
+        group.add(mushStemIM);
+        group.add(mushCapIM);
       }
-      mushStemIM.instanceMatrix.needsUpdate = true;
-      mushCapIM.instanceMatrix.needsUpdate = true;
-      if (mushCapIM.instanceColor) mushCapIM.instanceColor.needsUpdate = true;
-      group.add(mushStemIM);
-      group.add(mushCapIM);
     }
-    const tuftIM = new THREE.InstancedMesh(sharedGrassCardGeo, sharedGrassCardMat, tuftSpecs.length * 2);
-    if (!createPlatformMesh._tuftScratch) {
-      createPlatformMesh._tuftScratch = { m: new THREE.Matrix4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), e: new THREE.Euler(), c: new THREE.Color() };
+    if (canBatchStatic) {
+      for (let f = 0; f < tuftSpecs.length; f++) {
+        const ts = tuftSpecs[f];
+        const ty = h * 0.5 + 0.20 * ts.sc;
+        const sy = ts.sc * (0.88 + hash2(f, platSeed, 97) * 0.26);
+        const tShift = (hash2(f, platSeed, 101) - 0.5) * 0.24;
+        const cr = 1.0 + tShift * 0.8, cg = 1.0 + tShift * 0.7, cb = 1.0 - tShift * 0.5;
+        pushStaticInst('plat_grass_tuft', sharedGrassCardGeo, sharedGrassCardMat, ts.fx, ty, ts.fz, ts.tiltX, ts.ry, ts.tiltZ, ts.sc, sy, ts.sc, cr, cg, cb);
+        pushStaticInst('plat_grass_tuft', sharedGrassCardGeo, sharedGrassCardMat, ts.fx, ty, ts.fz, -ts.tiltX * 0.6, ts.ry + Math.PI * 0.46, -ts.tiltZ * 0.6, ts.sc, sy, ts.sc, cr, cg, cb);
+      }
+    } else {
+      const tuftIM = new THREE.InstancedMesh(sharedGrassCardGeo, sharedGrassCardMat, tuftSpecs.length * 2);
+      if (!createPlatformMesh._tuftScratch) {
+        createPlatformMesh._tuftScratch = { m: new THREE.Matrix4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), e: new THREE.Euler(), c: new THREE.Color() };
+      }
+      const { m: _tm, p: _tp, q: _tq, s: _ts, e: _te, c: _tc } = createPlatformMesh._tuftScratch;
+      for (let f = 0; f < tuftSpecs.length; f++) {
+        const ts = tuftSpecs[f];
+        _tp.set(ts.fx, h * 0.5 + 0.20 * ts.sc, ts.fz);
+        _ts.set(ts.sc, ts.sc * (0.88 + hash2(f, platSeed, 97) * 0.26), ts.sc);
+        const tShift = (hash2(f, platSeed, 101) - 0.5) * 0.24;
+        _tc.setRGB(1.0 + tShift * 0.8, 1.0 + tShift * 0.7, 1.0 - tShift * 0.5);
+        _te.set(ts.tiltX, ts.ry, ts.tiltZ); _tq.setFromEuler(_te);
+        _tm.compose(_tp, _tq, _ts);
+        tuftIM.setMatrixAt(f * 2, _tm); tuftIM.setColorAt(f * 2, _tc);
+        _te.set(-ts.tiltX * 0.6, ts.ry + Math.PI * 0.46, -ts.tiltZ * 0.6); _tq.setFromEuler(_te);
+        _tm.compose(_tp, _tq, _ts);
+        tuftIM.setMatrixAt(f * 2 + 1, _tm); tuftIM.setColorAt(f * 2 + 1, _tc);
+      }
+      tuftIM.instanceMatrix.needsUpdate = true;
+      if (tuftIM.instanceColor) tuftIM.instanceColor.needsUpdate = true;
+      group.add(tuftIM);
     }
-    const { m: _tm, p: _tp, q: _tq, s: _ts, e: _te, c: _tc } = createPlatformMesh._tuftScratch;
-    for (let f = 0; f < tuftSpecs.length; f++) {
-      const ts = tuftSpecs[f];
-      _tp.set(ts.fx, h * 0.5 + 0.20 * ts.sc, ts.fz);
-      _ts.set(ts.sc, ts.sc * (0.88 + hash2(f, platSeed, 97) * 0.26), ts.sc);
-      const tShift = (hash2(f, platSeed, 101) - 0.5) * 0.24;
-      _tc.setRGB(1.0 + tShift * 0.8, 1.0 + tShift * 0.7, 1.0 - tShift * 0.5);
-      _te.set(ts.tiltX, ts.ry, ts.tiltZ); _tq.setFromEuler(_te);
-      _tm.compose(_tp, _tq, _ts);
-      tuftIM.setMatrixAt(f * 2, _tm); tuftIM.setColorAt(f * 2, _tc);
-      _te.set(-ts.tiltX * 0.6, ts.ry + Math.PI * 0.46, -ts.tiltZ * 0.6); _tq.setFromEuler(_te);
-      _tm.compose(_tp, _tq, _ts);
-      tuftIM.setMatrixAt(f * 2 + 1, _tm); tuftIM.setColorAt(f * 2 + 1, _tc);
-    }
-    tuftIM.instanceMatrix.needsUpdate = true;
-    if (tuftIM.instanceColor) tuftIM.instanceColor.needsUpdate = true;
-    group.add(tuftIM);
   } else {
     // v24: Sculpted cliff platforms for ALL surface types (never flat boxes!)
     const isDeepGround = (p.y + p.h >= levelH - 48) || (p.h >= 120);
@@ -2791,17 +2863,24 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
       frontBeam.position.set(0, h * 0.5 - capH - 0.04, depth * 0.5 + 0.06);
       group.add(frontBeam);
       const boltCount = Math.max(2, Math.min(6, Math.round(w / 1.8)));
-      const boltIM = new THREE.InstancedMesh(sharedBoltGeo, sharedBoltMat, boltCount);
-      for (let bi = 0; bi < boltCount; bi++) {
-        const bx = -w * 0.44 + (bi / Math.max(1, boltCount - 1)) * w * 0.88;
-        _tmpObj3D.position.set(bx, h * 0.5 - capH - 0.04, depth * 0.5 + 0.13);
-        _tmpObj3D.rotation.set(0, 0, 0);
-        _tmpObj3D.scale.setScalar(1.0);
-        _tmpObj3D.updateMatrix();
-        boltIM.setMatrixAt(bi, _tmpObj3D.matrix);
+      if (canBatchStatic) {
+        for (let bi = 0; bi < boltCount; bi++) {
+          const bx = -w * 0.44 + (bi / Math.max(1, boltCount - 1)) * w * 0.88;
+          pushStaticInst('plat_wood_bolt', sharedBoltGeo, sharedBoltMat, bx, h * 0.5 - capH - 0.04, depth * 0.5 + 0.13, 0, 0, 0, 1, 1, 1);
+        }
+      } else {
+        const boltIM = new THREE.InstancedMesh(sharedBoltGeo, sharedBoltMat, boltCount);
+        for (let bi = 0; bi < boltCount; bi++) {
+          const bx = -w * 0.44 + (bi / Math.max(1, boltCount - 1)) * w * 0.88;
+          _tmpObj3D.position.set(bx, h * 0.5 - capH - 0.04, depth * 0.5 + 0.13);
+          _tmpObj3D.rotation.set(0, 0, 0);
+          _tmpObj3D.scale.setScalar(1.0);
+          _tmpObj3D.updateMatrix();
+          boltIM.setMatrixAt(bi, _tmpObj3D.matrix);
+        }
+        boltIM.instanceMatrix.needsUpdate = true;
+        group.add(boltIM);
       }
-      boltIM.instanceMatrix.needsUpdate = true;
-      group.add(boltIM);
       if (p.crumble) {
         for (let ci = -1; ci <= 1; ci += 2) {
           const seam = new THREE.Mesh(new THREE.BoxGeometry(0.11, capH + 0.04, depth + 0.19), sharedCrumbleCrackMat);
@@ -2821,53 +2900,74 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
       }
     }
 
-    // v41: Instanced translucent glacier icicle prisms along front edge of ice platforms (1 draw call)
+    // v41 + v1.1.1: Translucent glacier icicle prisms along front edge (stage-wide batched when static)
     if (p.kind === 'ice') {
       const icCount = Math.max(3, Math.min(10, Math.round(w / 1.15)));
-      const icIM = new THREE.InstancedMesh(sharedIceCrystalGeo, sharedIceCrystalMat, icCount);
-      for (let ii = 0; ii < icCount; ii++) {
-        const ix = -w * 0.44 + (ii + 0.5) * (w * 0.88 / icCount);
-        const lenSc = 0.68 + hash2(ii, p.x, 53) * 0.92;
-        _tmpObj3D.position.set(ix, h * 0.5 - capH - 0.14 * lenSc, depth * 0.5 + 0.06);
-        _tmpObj3D.rotation.set(Math.PI, hash2(ii, p.y, 59) * Math.PI, (hash2(ii, p.x, 61) - 0.5) * 0.14);
-        _tmpObj3D.scale.set(0.85, lenSc, 0.85);
-        _tmpObj3D.updateMatrix();
-        icIM.setMatrixAt(ii, _tmpObj3D.matrix);
+      if (canBatchStatic) {
+        for (let ii = 0; ii < icCount; ii++) {
+          const ix = -w * 0.44 + (ii + 0.5) * (w * 0.88 / icCount);
+          const lenSc = 0.68 + hash2(ii, p.x, 53) * 0.92;
+          pushStaticInst('plat_ice_crystal', sharedIceCrystalGeo, sharedIceCrystalMat, ix, h * 0.5 - capH - 0.14 * lenSc, depth * 0.5 + 0.06, Math.PI, hash2(ii, p.y, 59) * Math.PI, (hash2(ii, p.x, 61) - 0.5) * 0.14, 0.85, lenSc, 0.85);
+        }
+      } else {
+        const icIM = new THREE.InstancedMesh(sharedIceCrystalGeo, sharedIceCrystalMat, icCount);
+        for (let ii = 0; ii < icCount; ii++) {
+          const ix = -w * 0.44 + (ii + 0.5) * (w * 0.88 / icCount);
+          const lenSc = 0.68 + hash2(ii, p.x, 53) * 0.92;
+          _tmpObj3D.position.set(ix, h * 0.5 - capH - 0.14 * lenSc, depth * 0.5 + 0.06);
+          _tmpObj3D.rotation.set(Math.PI, hash2(ii, p.y, 59) * Math.PI, (hash2(ii, p.x, 61) - 0.5) * 0.14);
+          _tmpObj3D.scale.set(0.85, lenSc, 0.85);
+          _tmpObj3D.updateMatrix();
+          icIM.setMatrixAt(ii, _tmpObj3D.matrix);
+        }
+        icIM.instanceMatrix.needsUpdate = true;
+        group.add(icIM);
       }
-      icIM.instanceMatrix.needsUpdate = true;
-      group.add(icIM);
     }
 
-    // Chocolate glossy drip lip along front rim
+    // Chocolate glossy drip lip along front rim (v1.1.1: stage-wide batched when static)
     if (p.kind === 'chocolate') {
       const dripCount = Math.max(3, Math.min(10, Math.round(w / 1.1)));
-      const dripIM = new THREE.InstancedMesh(sharedDripGeo, capMat, dripCount);
-      for (let di = 0; di < dripCount; di++) {
-        const dx = -w * 0.45 + (di + 0.5) * (w * 0.90 / dripCount);
-        const dropLen = 0.7 + hash2(di, p.x, 41) * 1.15;
-        _tmpObj3D.position.set(dx, h * 0.5 - capH - dropLen * 0.08, depth * 0.5 + 0.06);
-        _tmpObj3D.rotation.set(0, 0, 0);
-        _tmpObj3D.scale.set(0.85, dropLen, 0.45);
-        _tmpObj3D.updateMatrix();
-        dripIM.setMatrixAt(di, _tmpObj3D.matrix);
+      if (canBatchStatic) {
+        for (let di = 0; di < dripCount; di++) {
+          const dx = -w * 0.45 + (di + 0.5) * (w * 0.90 / dripCount);
+          const dropLen = 0.7 + hash2(di, p.x, 41) * 1.15;
+          pushStaticInst('plat_choc_drip', sharedDripGeo, capMat, dx, h * 0.5 - capH - dropLen * 0.08, depth * 0.5 + 0.06, 0, 0, 0, 0.85, dropLen, 0.45);
+        }
+      } else {
+        const dripIM = new THREE.InstancedMesh(sharedDripGeo, capMat, dripCount);
+        for (let di = 0; di < dripCount; di++) {
+          const dx = -w * 0.45 + (di + 0.5) * (w * 0.90 / dripCount);
+          const dropLen = 0.7 + hash2(di, p.x, 41) * 1.15;
+          _tmpObj3D.position.set(dx, h * 0.5 - capH - dropLen * 0.08, depth * 0.5 + 0.06);
+          _tmpObj3D.rotation.set(0, 0, 0);
+          _tmpObj3D.scale.set(0.85, dropLen, 0.45);
+          _tmpObj3D.updateMatrix();
+          dripIM.setMatrixAt(di, _tmpObj3D.matrix);
+        }
+        dripIM.instanceMatrix.needsUpdate = true;
+        group.add(dripIM);
       }
-      dripIM.instanceMatrix.needsUpdate = true;
-      group.add(dripIM);
     }
 
-    // Instanced cliff boulders / ice crystals / stone strata on EXPOSED left & right edges
+    // Instanced cliff boulders / ice crystals / stone strata on EXPOSED left & right edges (v1.1.1: stage-wide batched when static)
     const sides = [];
     if (!hasLeftNeighbor) sides.push(-1);
     if (!hasRightNeighbor) sides.push(1);
     if (sides.length > 0) {
       const cliffRows = isDeepGround ? (isMobileViewport() ? 6 : 8) : Math.max(2, Math.min(4, Math.ceil(h / 1.1)));
       const cliffCount = cliffRows * sides.length * 2;
+      const cliffKey = (p.kind === 'ice')
+        ? 'plat_cliff_ice'
+        : (p.kind === 'chocolate')
+          ? 'plat_cliff_choc'
+          : 'plat_cliff_rock';
       const cliffMat = (p.kind === 'ice')
         ? sharedIceCliffMat
         : (p.kind === 'chocolate')
           ? sharedChocCliffMat
           : sharedCliffRockMat;
-      const cliffIM = new THREE.InstancedMesh(sharedCliffRockGeo, cliffMat, cliffCount);
+      const cliffIM = canBatchStatic ? null : new THREE.InstancedMesh(sharedCliffRockGeo, cliffMat, cliffCount);
       const _cm = _cliffM, _cp = _cliffP, _cq = _cliffQ, _cs = _cliffS, _ce = _cliffE, _cc = _cliffC;
       let ci = 0;
       const cliffTopY = h * 0.5 - capH - 0.25;
@@ -2882,22 +2982,29 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
             const scX = 0.55 + hash2(r, k, 131) * 0.65;
             const scY = (p.kind === 'ice' ? 0.7 : 0.48) + hash2(r, k, 137) * 0.82;
             const scZ = 0.65 + hash2(r, k, 139) * 0.72;
-            _cp.set(outX, cy, cz);
-            _ce.set(hash2(r, k, 149) * 0.75, hash2(r, k, 151) * Math.PI, hash2(r, k, 157) * 0.55);
-            _cq.setFromEuler(_ce);
-            _cs.set(scX, scY, scZ);
-            _cm.compose(_cp, _cq, _cs);
-            cliffIM.setMatrixAt(ci, _cm);
+            const rx = hash2(r, k, 149) * 0.75, ry = hash2(r, k, 151) * Math.PI, rz = hash2(r, k, 157) * 0.55;
             const shade = 0.76 + hash2(r * 5 + k, side, 163) * 0.30 - rf * 0.16;
-            _cc.setRGB(shade * 0.98, shade * 0.95, shade * 0.92);
-            cliffIM.setColorAt(ci, _cc);
-            ci++;
+            if (canBatchStatic) {
+              pushStaticInst(cliffKey, sharedCliffRockGeo, cliffMat, outX, cy, cz, rx, ry, rz, scX, scY, scZ, shade * 0.98, shade * 0.95, shade * 0.92);
+            } else {
+              _cp.set(outX, cy, cz);
+              _ce.set(rx, ry, rz);
+              _cq.setFromEuler(_ce);
+              _cs.set(scX, scY, scZ);
+              _cm.compose(_cp, _cq, _cs);
+              cliffIM.setMatrixAt(ci, _cm);
+              _cc.setRGB(shade * 0.98, shade * 0.95, shade * 0.92);
+              cliffIM.setColorAt(ci, _cc);
+              ci++;
+            }
           }
         }
       }
-      cliffIM.instanceMatrix.needsUpdate = true;
-      if (cliffIM.instanceColor) cliffIM.instanceColor.needsUpdate = true;
-      group.add(cliffIM);
+      if (cliffIM) {
+        cliffIM.instanceMatrix.needsUpdate = true;
+        if (cliffIM.instanceColor) cliffIM.instanceColor.needsUpdate = true;
+        group.add(cliffIM);
+      }
     }
 
     if (p.kind === 'spring') {
@@ -2945,9 +3052,7 @@ function createPlatformMesh(p, levelH, scenicBatch = null) {
     const isAlpine = (lvlId === 'stage-07' || lvlId === 'stage-08' || lvlId === 'stage-09' || p.kind === 'ice');
     const isNight = (lvlId === 'stage-08' || lvlId === 'stage-09');
     const topY = h / 2;
-    const baseWX = toWX(p.x + p.w / 2);
-    const baseWY = toWY(p.y + p.h / 2, levelH);
-    // v1.0.89: Stage-wide InstancedMesh scenic prop batching (collapses ~120-250 draw calls to ~9-12 & fixes NaN tree sway bug)
+    // v1.0.89 + v1.1.1: Stage-wide InstancedMesh scenic & platform detail batching
     const pushScenic = (key, geo, mat, lx, ly, lz, rx, ry, rz, sx, sy, sz, castShadow = false) => {
       if (scenicBatch) {
         let bucket = scenicBatch.get(key);
@@ -3222,20 +3327,27 @@ function loadLevel(levelId) {
     }
   }
   if (scenicBatch.size > 0) {
+    const _batchCol = loadLevel._batchCol || (loadLevel._batchCol = new THREE.Color());
     scenicBatch.forEach((bucket) => {
       const count = bucket.items.length / 9;
       if (count <= 0) return;
       const im = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
       if (bucket.castShadow) im.castShadow = true;
       im.frustumCulled = false;
-      for (let idx = 0, o = 0; idx < count; idx++, o += 9) {
+      const cols = bucket.colors;
+      for (let idx = 0, o = 0, co = 0; idx < count; idx++, o += 9, co += 3) {
         _tmpObj3D.position.set(bucket.items[o], bucket.items[o + 1], bucket.items[o + 2]);
         _tmpObj3D.rotation.set(bucket.items[o + 3], bucket.items[o + 4], bucket.items[o + 5]);
         _tmpObj3D.scale.set(bucket.items[o + 6], bucket.items[o + 7], bucket.items[o + 8]);
         _tmpObj3D.updateMatrix();
         im.setMatrixAt(idx, _tmpObj3D.matrix);
+        if (cols) {
+          _batchCol.setRGB(cols[co], cols[co + 1], cols[co + 2]);
+          im.setColorAt(idx, _batchCol);
+        }
       }
       im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       worldGroup.add(im);
     });
   }
@@ -7972,7 +8084,7 @@ window.onload = async () => {
 window.__animaliaStats = function () {
   const info = (typeof renderer !== 'undefined' && renderer.info) ? renderer.info : null;
   return {
-    version: '1.1.0',
+    version: '1.1.1',
     level: activeLevelId,
     hero: selectedHeroId,
     drawCalls: info ? info.render.calls : 0,
